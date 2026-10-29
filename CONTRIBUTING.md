@@ -10,3 +10,7 @@ Thank you for your interest in contributing to Tuxlet! We are currently designin
 ## What belongs in this repo
 
 This project is an open-source service for orchestrating linux developer environments. Internal, private, or proprietary approaches will not be merged. At the moment this project lives in the `microsoft` github org, and is private. To preserve it's ability to be promoted to a public repo, do not commit private information about Microsoft or other companies.
+
+## How to contribute docs and code to Tuxlet
+
+Please make a fork of the repo, and contribute a PR using your fork.
