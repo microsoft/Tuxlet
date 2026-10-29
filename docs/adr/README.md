@@ -42,7 +42,7 @@ and implementation details do not need ADRs.
 ## Create and maintain an ADR
 
 1. Record one decision in `YYYY-MM-DD-short-title.md`. Start with the
-   [short template](adr-short-template.md); use the
+   [short template](short-adr-template.md); use the
    [full template](adr-template.md) when detailed evidence or option analysis is
    needed.
 2. Use `proposed` while the choice is open, name the decision-makers, and consult
