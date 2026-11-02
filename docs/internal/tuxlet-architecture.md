@@ -255,7 +255,9 @@ served by shared networking.
   needs subscription-level rights because it creates the shared VNet/Bastion, the in-sub
   Service, and — critically — **role assignments**, which require `Owner`/`User Access
   Administrator`. Regular users cannot self-provision.
-- **Regular user** is granted admin **scoped to their own resource group** only.
+- **Regular user** is granted admin **scoped to their own resource group**, plus
+  `Microsoft.Network/virtualNetworks/subnets/join/action` on their assigned shared subnet
+  and read access to the shared Bastion/VNet resources needed for native-client connections.
 
 ### 9.2 Per-user resource groups
 - The Service creates a **per-user RG** (e.g. `tuxlet-<alias>`) and assigns that user
