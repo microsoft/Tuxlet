@@ -260,8 +260,10 @@ served by shared networking.
   and read access to the shared Bastion/VNet resources needed for native-client connections.
 
 ### 9.2 Per-user resource groups
-- The Service creates a **per-user RG** (e.g. `tuxlet-<alias>`) and assigns that user
-  `Owner`/`Contributor` **scoped to that RG**.
+- The subscription admin runs `tux onboard-user <alias>` to create a **per-user RG**
+  (e.g. `tuxlet-<alias>`) and assigns that user `Owner`/`Contributor` **scoped to that RG**.
+- Onboarding also grants the Service's managed identity the VM-maintenance permissions
+  required in that per-user RG; its assignment on RG `tuxlet` does not cover sibling RGs.
 - All of that user's VMs are created **in their own RG**, so users are blast-radius isolated
   from each other and can be cleaned up per-RG.
 
