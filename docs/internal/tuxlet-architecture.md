@@ -1,0 +1,323 @@
+# Tuxlet — High-Level Architecture
+
+Tuxlet is a fully **open-source, bring-your-own-subscription (BYO-sub)** redesign of the
+old VM service. It removes the centrally hosted service and its internal
+dependencies, and runs everything inside the **user's own
+Azure subscription** — except a single central **Log Analytics / Monitor** observability plane
+we operate for fleet health — using only public, open-source components.
+
+> Supersedes the internal-dependent parts of the earlier prototype design (which relied on
+> internal image hosting and centrally-managed infra).
+
+---
+
+## 1. Guiding Principles
+
+1. **Fully open source.** No internal-only dependencies — no internal databases, image
+   galleries, deployment pipelines, package feeds, or corp-only endpoints. Everything must be
+   buildable and runnable by anyone with a public GitHub account and an Azure subscription.
+2. **Minimal central footprint.** The only thing we operate centrally is a **Log Analytics /
+   Monitor** observability plane (in our own subscription) for fleet health. All compute, state,
+   and orchestration live in the user's subscription; the user owns and pays for those.
+3. **BYO subscription.** The tool acts against a subscription the user provides. Auth is the
+   user's own Azure identity (Azure CLI / VS Code sign-in). No shared service principals.
+4. **CLI is the product; the extension is a thin wrapper.** All logic lives in the CLI/core
+   library. The VS Code extension only shells out to the CLI and renders results.
+5. **Config lives in GitHub, not in the binary.** Image/recipe catalogs and monitoring
+   operation plans are fetched from public GitHub repos **at runtime**, because we cannot force
+   users to upgrade the installed CLI. New images and new hotfix plans reach existing installs
+   without a client update.
+
+---
+
+## 2. Component Overview
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│                          User's workstation                          │
+│                                                                      │
+│   ┌────────────────────┐        wraps / shells out                   │
+│   │  VS Code Extension │ ─────────────────────────────┐              │
+│   │  (thin wrapper)    │                              ▼              │
+│   └────────────────────┘                    ┌────────────────────┐   │
+│                                             │   tuxlet CLI       │   │
+│   ┌─────────────────────────────────────────│  (Node/TS)         │   │
+│   |                 ┌───────────────────────│  + tuxlet-core     │   │
+│   |                 |                       └─────────┬──────────┘   │
+│   |                 |                                 │              │
+└───┼─────────────────┼─────────────────────────────────┼──────────────┘
+    |                 |                                 |
+    |                 |                                 |
+    |                 | fetch catalogs / plans          │ user identity
+    |                 ▼                                 │ (ARM tokens)
+    |   ┌─────────────────────────────┐                 ▼
+    |   │      Public GitHub repos    │      ┌─────────────────────────────┐
+    |   │  • images/recipes catalog   │      │  User's Azure subscription  │
+    |   │  • monitoring op plans      │      │                             │
+    |   └─────────────────────────────┘      │  RG: tuxlet                 │
+    |                 ▲                      │   ├─ VNet + Bastion subnet  │
+    |                 │ pulled at runtime    │   ├─ Azure Bastion (Std)    │
+    |                 │ by service           │   ├─ Service                │
+    |                 └──────────────────────│   │   (Azure Automation /   │
+    ├────────────────────────────────────────|   |    Functions + MI)      │
+    |                                        │   └─ Dev VMs (tagged)       │
+    |   ┌───────────────────────────────┐    └─────────────────────────────┘
+    |   │  Our's Azure subscription     │
+    |   │                               │
+    |   │  RG: tuxlet                   │
+    └───│──>└─ Log Analytics / Monitor  │
+        └───────────────────────────────┘
+```
+
+### 2.1 tuxlet-core (shared library)
+- Open-source TypeScript npm package. Encapsulates all Azure operations via public
+  `@azure/arm-*` and `@azure/identity` SDKs.
+- Responsibilities: subscription provisioning, VM lifecycle (create/start/stop/delete),
+  Bastion tunnel + SSH key push, tag-based state, catalog/plan fetching from GitHub.
+- Single source of truth for behavior — consumed by both the CLI and (indirectly) the extension.
+
+### 2.2 tux CLI
+- Open-source, cross-platform command-line tool built on `tuxlet-core`.
+- The actual product surface. Everything a user can do is a CLI command.
+- Auth via the user's Azure CLI login / device code / VS Code broker (their own identity).
+
+### 2.3 VS Code extension (thin wrapper)
+- **No business logic.** Discovers/installs the CLI, invokes CLI subcommands, and renders
+  output (tree view of environments, create/connect webviews, status bar).
+- Provides the `vscode-remote://ssh-remote+...` connect experience by delegating the tunnel/SSH
+  setup to the CLI and then opening the remote window.
+- Coexists side-by-side with any existing tooling.
+
+### 2.4 GitHub-hosted configuration (runtime-loaded)
+Two public repos (or two folders in one repo) act as the "control plane data":
+- **Image/recipe catalog** — the list of available base images and recipes (see §5).
+- **Monitoring operation plans** — the declarative operations the in-sub Service runs on
+  VMs (see §4).
+Both are fetched at runtime so updates propagate without a client upgrade.
+
+### 2.5 In-sub Service (Azure Automation / Functions + MI)
+- Deployed into the **user's** subscription (RG `tuxlet`) at provisioning time.
+- Runs the maintenance operations on the dev VMs (OS updates, critical hotfixes) on a schedule.
+- **Pulls its operation plans at runtime from the public GitHub repo** — the "pulled at runtime
+  by service" arrow in the diagram (see §4).
+- Runs under an RG-scoped **user-assigned managed identity**; no shared SP, no user secrets.
+- Emits operational telemetry to the **central Log Analytics / Monitor** (see §2.6).
+
+### 2.6 Central observability (Log Analytics / Monitor)
+- Hosted in **our** Azure subscription (RG `tuxlet`) — the one component we operate centrally.
+- Collects diagnostics/telemetry from each user's in-sub Service and VMs (via diagnostic
+  settings wired at provisioning) so we can observe fleet health, patch compliance, and hotfix
+  rollout across all BYO subscriptions.
+- The CLI/extension may also query it for status. Everything else — compute, state,
+  orchestration — stays in the user's own subscription.
+
+---
+
+## 3. Provisioning (`tux provision`)
+
+A single command initializes a user's subscription. It is idempotent (discover-or-create).
+
+`tux provision --subscription <id> --location <region> [--name <env>]`
+
+Creates, in the user's subscription:
+1. **Resource Group** — `tuxlet` (groups all Tuxlet resources in the user's sub).
+2. **Networking** — VNet + `AzureBastionSubnet` + NSG (allow VirtualNetwork, deny Internet on
+   22/3389, matching the hardened Bastion pattern).
+3. **Azure Bastion** — Standard SKU with `enableTunneling=true` (native client tunnel support).
+4. **In-sub Service** — the operator that runs maintenance on the VMs: an **Azure Automation
+   Account** (or Function App) plus a **user-assigned managed identity** scoped to RG `tuxlet`.
+   Provisioning also wires **diagnostic settings** on the VMs/Bastion/Service to stream
+   telemetry to the **central Log Analytics / Monitor workspace in our subscription** (§2.6);
+   the workspace itself is not created in the user's sub.
+
+After provisioning, **the in-sub Service — not the client — is the mechanism used to run
+operations on the VMs.** The CLI/extension talk to Azure control plane for lifecycle, but
+recurring/maintenance operations are driven by the Service inside the sub.
+
+> Open-source note: all four steps use only ARM + `@azure/arm-*`. No internal templates.
+> Provisioning artifacts (Bicep/ARM/Terraform) live in the public repo.
+
+---
+
+## 4. In-sub Service (operator)
+
+The Service is a small, self-contained operator deployed **into the user's own subscription**
+during provisioning. It performs a **handful of maintenance operations** on the dev VMs —
+e.g. **OS updates and critical hotfixes** — on a schedule.
+
+### 4.1 Hosting
+- **Azure Automation Account** (runbooks + schedules) or an equivalent **Function App**, chosen
+  for being fully manageable via public ARM SDKs and requiring no central compute.
+- Runs under the RG-scoped **managed identity** created at provisioning; no shared SP,
+  no user secrets.
+- Executes on VMs via `RunCommand` / Update Manager against the sub's own VMs, reachable over
+  the VNet/Bastion.
+- Emits run/telemetry to the **central Log Analytics / Monitor** (§2.6) via diagnostic settings;
+  it hosts no observability store of its own.
+
+### 4.2 Plans loaded from GitHub (not baked in)
+- On each run, the service **pulls its operation plans from a pre-defined public GitHub repo**.
+  Plans are declarative (e.g. "apply security updates weekly", "run hotfix script X on images
+  tagged Y").
+- **Why GitHub and not the installed client:** we cannot enforce that users update their CLI or
+  redeploy the service. Hosting the plans in GitHub means a newly-published critical hotfix
+  reaches every already-provisioned subscription on the next scheduled run — no client upgrade,
+  no re-provision.
+- The pinned repo/ref (and optionally a signature/allowlist) is set at provisioning time so the
+  service always knows where to look, while the plan *content* stays updatable.
+
+### 4.3 Operation categories (initial)
+- **OS updates** — routine patching (Azure Update Manager or `apt/yum` via RunCommand).
+- **Critical hotfixes** — targeted remediation scripts for CVEs, keyed by image/recipe tag.
+- (Extensible) — idle-VM deallocate, health probe, cleanup — as declarative plan entries.
+
+> This replaces the old VM service's central scheduled jobs (patching, expiry, and idle handling) with a
+> per-sub, GitHub-driven operator.
+
+---
+
+## 5. Images & Recipes (runtime catalog from GitHub)
+
+- The list of available **images and recipes is loaded at runtime from a public GitHub repo**,
+  not compiled into the CLI. This lets the catalog grow (new base images, new recipes) without
+  a client release.
+- A **recipe** is a declarative spec: base image reference (a **public** image — Azure
+  Marketplace / community gallery / publicly-shared image, never an internal-only SIG),
+  machine size defaults, and provisioning/setup scripts (also open-source, referenced by repo
+  path).
+- Resolution flow: `tux create --recipe <name>` → fetch catalog from GitHub → resolve recipe →
+  provision VM from the public base image → run open-source setup scripts → tag the VM as
+  Tuxlet state.
+- **State model:** VM **tags** are the source of truth (`tuxlet:recipe`, `tuxlet:status`,
+  `tuxlet:claimedBy`, `tuxlet:expiry`, …). No external database.
+
+> Open-source departure from the old VM service: it resolved images through internal configuration and an
+> internal image gallery. Tuxlet resolves through a public GitHub catalog → public images.
+
+---
+
+## 6. Connectivity
+
+- **Connect** = discover the RG's Bastion → open `az network bastion tunnel` (native client) →
+  push a short-lived per-VM SSH key → open `vscode-remote://ssh-remote+tuxlet-<vmId>`.
+- Per-VM `ed25519` keys managed client-side under `~/.ssh/tuxlet/`; SSH config uses
+  `IdentitiesOnly yes` to avoid "Too many authentication failures".
+- All connectivity uses public tooling (`az` CLI + Bastion extension, standard OpenSSH).
+
+---
+
+## 7. Open-Source Boundary Checklist
+
+| Concern | Old VM service (internal) | Tuxlet (open source) |
+|---|---|---|
+| State store | Central internal database | VM tags in user's sub |
+| Orchestration | Central service | Per-sub in-sub Service |
+| Observability | Internal logging | Central Log Analytics / Monitor (our sub) |
+| Images | Internal image gallery | Public images via GitHub catalog |
+| Recipes/plans | Internal configuration | Public GitHub repos, runtime-loaded |
+| Scheduled ops | Central timer triggers | GitHub-driven in-sub operator |
+| Identity | Shared service principals | User identity + RG-scoped MI |
+| Deployment | Internal pipelines | Public Bicep/ARM/Terraform |
+| Distribution | Internal feeds | Public npm + VS Code Marketplace |
+
+---
+
+## 8. Open Questions / TBD
+
+- Monitoring host choice: Azure Automation vs Function App (trade-offs on cost, cold start,
+  RunCommand ergonomics).
+- Image management & sourcing: do we standardize on a **curated** image set, or allow **any** public
+  image ("just allow everything")? What allow-list / governance applies (see §5, §10)?
+- Component update model: catalogs and plans update via GitHub at runtime (§1.5, §4.2), but how
+  do we update the **CLI and in-sub Service components themselves** when every part runs outside
+  our control (users can't be forced to upgrade)?
+- Team scope & policy: in an open-source, BYO-sub world, how is a **"team"** defined (e.g., users
+  reporting to the same L3/L4 manager)? Can we enforce per-team limits (e.g., allowed images) and
+  support configurable per-team policies (see §10)?
+- Central observability boundary: exactly what telemetry crosses from a user's sub into our
+  Log Analytics / Monitor, how it stays privacy-preserving / opt-in, and who pays for ingestion
+  — the one place Tuxlet is not purely BYO-sub.
+- Plan integrity: signing/verification of GitHub-hosted plans and catalogs before execution.
+- Catalog/plan repo governance: who can publish, review, and pin refs.
+- OS-update mechanism: Azure Update Manager vs RunCommand scripts per recipe.
+- Multi-VM / pool semantics in a BYO-sub world (if pooling is kept at all).
+- Cost controls: idle deallocate policy expressed as a plan entry.
+
+---
+
+## 9. Multi-user access model (proposed)
+
+Scenario: several users share one BYO subscription, each isolated in their own resource group,
+served by shared networking.
+
+### 9.1 Roles
+- **Subscription admin (owner)** runs the one-time initial setup (`tux provision`). This step
+  needs subscription-level rights because it creates the shared VNet/Bastion, the in-sub
+  Service, and — critically — **role assignments**, which require `Owner`/`User Access
+  Administrator`. Regular users cannot self-provision.
+- **Regular user** is granted admin **scoped to their own resource group** only.
+
+### 9.2 Per-user resource groups
+- The Service creates a **per-user RG** (e.g. `tuxlet-<alias>`) and assigns that user
+  `Owner`/`Contributor` **scoped to that RG**.
+- All of that user's VMs are created **in their own RG**, so users are blast-radius isolated
+  from each other and can be cleaned up per-RG.
+
+### 9.3 Shared Bastion + networking (answers to your questions)
+- **Bastion does not need to be in the same RG as the VMs.** Azure Bastion is a
+  **per-virtual-network** resource, not per-RG; its `AzureBastionSubnet` must live in the same
+  **VNet and RG as the Bastion host**, but the target VMs can be in any RG as long as their NICs
+  are on that VNet (or a **peered** VNet). Cross-RG NIC↔VNet references are fully supported.
+- **So one shared Bastion can serve every user's VMs in the sub.** Recommended: a single shared
+  networking RG (`tuxlet-shared`) holds the VNet + `AzureBastionSubnet` + Bastion; per-user VMs
+  attach NICs to subnets of that shared VNet. (Hub-and-spoke with per-user VNets + peering also
+  works if stronger network isolation is wanted.)
+- **Optional our-sub networking:** alternatively, the shared VNet could live in **our**
+  subscription and users' VMs connect into it, centralizing firewalls. This may simplify Intune / network-policy exceptions (one exception per VNet)
+  but shifts some networking cost/control back to us (see §10 Intune / network policy).
+- **Connection limits:** Standard SKU scales **2–50 instances** (scale units). Microsoft's rough
+  per-instance estimate is **~20 concurrent RDP / ~40 concurrent SSH** sessions (workload-
+  dependent, not a hard SLA), so a fully scaled host is on the order of ~1,000 RDP / ~2,000 SSH
+  concurrent. Size `AzureBastionSubnet` **/26 or larger** to allow scaling. For a mostly-SSH
+  Linux fleet this comfortably covers a large team from one shared Bastion.
+  - Sources: [Bastion configuration settings](https://learn.microsoft.com/en-us/azure/bastion/configuration-settings),
+    [VNet peering and Bastion](https://learn.microsoft.com/en-us/azure/bastion/vnet-peering).
+
+### 9.4 Implications
+- Initial-setup-by-admin means provisioning splits into two commands: `tux provision` (admin,
+  shared infra + RBAC) and `tux onboard-user <alias>` (creates the per-user RG + role
+  assignment). Both still use only public ARM SDKs.
+- `tuxlet:owner` VM tag + per-RG scoping give per-user state/isolation without a central DB.
+
+---
+
+## 10. TODO / Backlog
+
+- **Multi-user access** in a user-owned subscription — see §9 for the proposed model.
+- **Intune / network policy** — evaluate Intune/Entra-based device or user authentication for VM
+  access. Open items: are exceptions handled at **service level** or per-**VNet**? Current
+  thinking is an **exception per VNet**, but we need to confirm with the Intune team whether
+  VNets can live in other locations. One option: host the VNet in **our** subscription and
+  connect users' VMs (centralized firewalls) — see §9.3.
+- **Per-team settings & policies** — define the scope of a **"team"** (e.g., users under the same
+  L3/L4 manager) in an open-source model, enforce per-team limits (e.g., limit images per team),
+  and support configurable per-team policies (see §8).
+- **Subscription security baseline** — decide which groups/RBAC and subscription-level settings
+  must be configured at provisioning (see §9 for the RBAC model).
+- **Web UI** *(P3)* — nice-to-have browser UI; not required for initial releases.
+- **Agent skills for VM creation** *(P2)* — expose VM create/manage via agent skills.
+- **Public GH repo security** — decide what is safe to expose in the public catalog/plan repos.
+  Open question: are resource **GUIDs** (subscription/RG/image IDs) acceptable to publish?
+- **Plan/catalog integrity** — signing & verification before the in-sub Service executes them
+  (also tracked in §8).
+
+---
+
+## 11. Rollout Phases
+
+A staged rollout, each phase building on the previous one:
+
+1. **Phase 1 — our sub + our images.** Closest to the old VM service: run in **our** subscription with **our**
+   curated images only. Possibly **migrate existing VMs from the old service** into the new model.
+2. **Phase 2 — user subscriptions.** Add BYO-subscription support so users run in their own subs.
+3. **Phase 3 — user images.** Allow users to bring their own images / recipes.

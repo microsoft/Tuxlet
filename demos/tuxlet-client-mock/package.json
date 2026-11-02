@@ -1,0 +1,19 @@
+{
+  "name": "tuxlet-client-mock",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "npm run build && node --test",
+    "build": "npm run build -w @tuxlet/mock-core && npm run build -w @tuxlet/mock-cli && npm run build -w @tuxlet/mock-extension",
+    "cli": "npm run build && node packages/cli/dist/index.js",
+    "link-cli": "npm run build -w @tuxlet/mock-core && npm run build -w @tuxlet/mock-cli && npm link -w @tuxlet/mock-cli"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.95.0",
+    "typescript": "^5.7.2"
+  }
+}

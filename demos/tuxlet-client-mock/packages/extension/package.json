@@ -1,0 +1,265 @@
+{
+  "name": "@tuxlet/mock-extension",
+  "displayName": "Tuxlet (Mock)",
+  "description": "Non-functional UI mock for the Tuxlet client proposal.",
+  "version": "0.1.0",
+  "private": true,
+  "publisher": "tuxlet",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "dist/extension.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tuxletMock",
+          "title": "Tuxlet",
+          "icon": "$(cloud)"
+        }
+      ]
+    },
+    "views": {
+      "tuxletMock": [
+        {
+          "id": "tuxletMock.notices",
+          "name": "Service Notices",
+          "type": "webview",
+          "when": "tuxletMock.hasNotices"
+        },
+        {
+          "id": "tuxletMock.environments",
+          "name": "Your Environments"
+        },
+        {
+          "id": "tuxletMock.operations",
+          "name": "Recent Operations"
+        },
+        {
+          "id": "tuxletMock.adminVms",
+          "name": "Admin: Subscription VMs"
+        }
+      ]
+    },
+    "chatAgents": [
+      {
+        "path": "./agents/tuxlet-vm-doctor.agent.md"
+      }
+    ],
+    "commands": [
+      {
+        "command": "tuxletMock.open",
+        "title": "Open Tuxlet Mock"
+      },
+      {
+        "command": "tuxletMock.previewNotices",
+        "title": "Tuxlet Mock: Preview Service Notices"
+      },
+      {
+        "command": "tuxletMock.refreshNotices",
+        "title": "Refresh Service Notices",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tuxletMock.resetNoticeDismissals",
+        "title": "Tuxlet Mock: Reset Notice Dismissals"
+      },
+      {
+        "command": "tuxletMock.selectAdminSubscription",
+        "title": "Admin: Select Subscription"
+      },
+      {
+        "command": "tuxletMock.manageSubscription",
+        "title": "Open Subscription Management",
+        "icon": "$(table)"
+      },
+      {
+        "command": "tuxletMock.refreshAdmin",
+        "title": "Refresh Subscription VMs",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tuxletMock.unprovision",
+        "title": "Unprovision Infrastructure (Admin)"
+      },
+      {
+        "command": "tuxletMock.refresh",
+        "title": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tuxletMock.switchContext",
+        "title": "Switch Context"
+      },
+      {
+        "command": "tuxletMock.create",
+        "title": "Create Environment",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tuxletMock.show",
+        "title": "Open Full Details",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "tuxletMock.connect",
+        "title": "Open SSH Terminal",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "tuxletMock.connectVsCode",
+        "title": "Connect with VS Code",
+        "icon": "$(remote)"
+      },
+      {
+        "command": "tuxletMock.fix",
+        "title": "Fix VM",
+        "icon": "$(wrench)"
+      },
+      {
+        "command": "tuxletMock.start",
+        "title": "Start",
+        "icon": "$(play)"
+      },
+      {
+        "command": "tuxletMock.stop",
+        "title": "Stop",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "tuxletMock.restart",
+        "title": "Restart",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "tuxletMock.delete",
+        "title": "Delete",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "tuxletMock.doctor",
+        "title": "Doctor"
+      },
+      {
+        "command": "tuxletMock.resumeOperation",
+        "title": "Resume Operation"
+      },
+      {
+        "command": "tuxletMock.openDeployment",
+        "title": "Open Deployment in Azure Portal",
+        "icon": "$(link-external)"
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "tuxletMock.adminVms",
+        "contents": "Browse and manage all VMs in a subscription (static mock; no RBAC check).\n[Select Subscription](command:tuxletMock.selectAdminSubscription)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "tuxletMock.manageSubscription",
+          "when": "view == tuxletMock.adminVms",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tuxletMock.previewNotices",
+          "when": "view == tuxletMock.notices",
+          "group": "1_notices@1"
+        },
+        {
+          "command": "tuxletMock.refreshNotices",
+          "when": "view == tuxletMock.notices",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tuxletMock.selectAdminSubscription",
+          "when": "view == tuxletMock.adminVms",
+          "group": "1_admin@1"
+        },
+        {
+          "command": "tuxletMock.unprovision",
+          "when": "view == tuxletMock.adminVms",
+          "group": "9_danger@1"
+        },
+        {
+          "command": "tuxletMock.refreshAdmin",
+          "when": "view == tuxletMock.adminVms",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tuxletMock.create",
+          "when": "view == tuxletMock.environments",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tuxletMock.refresh",
+          "when": "view == tuxletMock.environments || view == tuxletMock.operations",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "tuxletMock.connectVsCode",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "inline@1"
+        },
+        {
+          "command": "tuxletMock.connect",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_connect@1"
+        },
+        {
+          "command": "tuxletMock.fix",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "2_diagnostics@1"
+        },
+        {
+          "command": "tuxletMock.start",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_lifecycle@1"
+        },
+        {
+          "command": "tuxletMock.stop",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_lifecycle@2"
+        },
+        {
+          "command": "tuxletMock.restart",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_lifecycle@3"
+        },
+        {
+          "command": "tuxletMock.show",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "2_details@1"
+        },
+        {
+          "command": "tuxletMock.delete",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "9_danger@1"
+        },
+        {
+          "command": "tuxletMock.openDeployment",
+          "when": "viewItem == tuxletDeploymentOperation || viewItem == tuxletInterruptedDeploymentOperation",
+          "group": "2_details@1"
+        },
+        {
+          "command": "tuxletMock.resumeOperation",
+          "when": "viewItem == tuxletInterruptedOperation || viewItem == tuxletInterruptedDeploymentOperation",
+          "group": "inline@1"
+        }
+      ]
+    }
+  }
+}

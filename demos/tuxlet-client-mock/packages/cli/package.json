@@ -1,0 +1,15 @@
+{
+  "name": "@tuxlet/mock-cli",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "bin": {
+    "tux": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tuxlet/mock-core": "0.1.0"
+  }
+}
