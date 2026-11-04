@@ -138,6 +138,7 @@ fn connecting_requires_a_running_vm_unless_only_previewing() {
         )
         .unwrap();
     assert!(prepared.details.contains_key("warnings"));
+    assert_eq!(prepared.details["mock"], true);
 
     service.start(KERNEL_LAB, Mode::Execute).unwrap();
     let opened = service

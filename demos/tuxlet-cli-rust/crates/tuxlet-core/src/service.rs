@@ -950,7 +950,8 @@ impl MockService {
                     .map_or_else(|| "terminal".to_owned(), |editor| editor.to_string()),
             )
             .detail("sshHost", &host)
-            .detail("localPort", port);
+            .detail("localPort", port)
+            .detail("mock", true);
         match spec.kind {
             ConnectionKind::Ssh => {
                 let remote = if spec.remote_command.is_empty() {

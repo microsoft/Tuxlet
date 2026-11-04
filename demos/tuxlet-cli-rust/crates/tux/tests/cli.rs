@@ -192,6 +192,24 @@ fn connect_needs_a_running_vm() {
 }
 
 #[test]
+fn prepared_connections_are_flagged_as_mock_for_editor_integrations() {
+    let id = "/subscriptions/00000000-0000-0000-0000-000000000101/resourceGroups/tuxlet-dieter/providers/Microsoft.Compute/virtualMachines/tux-linux-main";
+    let prepared = json(&[
+        "-o",
+        "json",
+        "connect",
+        id,
+        "--prepare",
+        "--editor",
+        "vscode",
+    ]);
+    assert_eq!(prepared["mock"], true);
+    assert_eq!(prepared["sshHost"], "tuxlet-tux-linux-main");
+    assert_eq!(prepared["localPort"], 52190);
+    assert!(prepared["nextAction"].is_string());
+}
+
+#[test]
 fn operations_can_be_inspected_and_resumed() {
     let operation = json(&["-o", "json", "operations", "show", "op-create-2381"]);
     assert_eq!(operation["status"], "interrupted");

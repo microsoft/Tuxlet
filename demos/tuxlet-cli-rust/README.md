@@ -23,6 +23,8 @@ single native binary with a full-screen `tux tui` mode.
   stable exit codes.
 - **TUI** - `tux tui` opens a tabbed, keyboard-driven view of the same data with every command
   reachable by a single key, a row menu, or a searchable command palette.
+- **VS Code extension** - [`vscode-extension`](vscode-extension/README.md) mirrors the TypeScript
+  VS Code mock exactly but gets all of its data by running `tux --output json`.
 
 ## Prerequisites
 
@@ -293,6 +295,27 @@ Other tabs and global actions:
 9. Press `S` a few times to see how banners change per scenario. Press `?` for in-app help and
    `q` to quit.
 
+## Walkthrough: the VS Code extension
+
+[`vscode-extension`](vscode-extension/README.md) is the TypeScript VS Code mock re-wired to this
+CLI. It is a standalone npm package, outside the Cargo workspace, that runs `tux` for every list,
+plan, and result.
+
+```powershell
+cd vscode-extension
+npm install
+npm run build:cli
+npm run build
+```
+
+Open the `vscode-extension` folder in VS Code and press **F5**. The extension finds the binary from
+the `tuxletRust.cliPath` setting, `TUX_CLI_PATH`, or `target/release` and `target/debug`. Its
+[README](vscode-extension/README.md) lists the `tux` command behind each UI action and every
+difference from the TypeScript mock.
+
+The extension needed one addition to the CLI: `connect --prepare` reports `"mock": true`, so an
+editor client knows to preview the window instead of launching Remote-SSH.
+
 ## Project layout
 
 ```text
@@ -303,6 +326,7 @@ demos/tuxlet-cli-rust/
     tuxlet-core/             the mock service: models, seeded data, commands, plans, errors
     tux-tui/                 the ratatui interface, built on the core only
     tux/                     the clap CLI binary: parsing, rendering, prompts, `tux tui`
+  vscode-extension/          VS Code mock that runs the tux binary (standalone npm package)
 ```
 
 The dependency direction is `tux` -> `tux-tui` -> `tuxlet-core`. The core has no I/O or terminal
@@ -327,6 +351,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 - `tux` tests run the real binary and check streams, formats, exit codes, and safety rules.
 - `tux-tui` tests send key events to the app and assert on rendered screens, so the TUI is
   covered without a terminal.
+- `vscode-extension` has its own suites, run with `npm test` in that folder; they use the built
+  binary.
 
 ## Limits
 

@@ -1,0 +1,283 @@
+{
+  "name": "tuxlet-cli-rust-extension",
+  "displayName": "Tuxlet (Mock, Rust CLI)",
+  "description": "Non-functional UI mock for the Tuxlet client proposal, backed by the Rust tux CLI demo.",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "publisher": "tuxlet",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "dist/extension.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "build:cli": "cargo build --release --package tux --manifest-path ../Cargo.toml",
+    "test": "npm run build:cli && npm run build && node --test tests/"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.95.0",
+    "typescript": "^5.7.2"
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Tuxlet (Mock, Rust CLI)",
+      "properties": {
+        "tuxletRust.cliPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the `tux` binary. Leave empty to use `TUX_CLI_PATH`, then `target/release/tux` or `target/debug/tux` in the Rust demo workspace."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tuxletRust",
+          "title": "Tuxlet",
+          "icon": "$(cloud)"
+        }
+      ]
+    },
+    "views": {
+      "tuxletRust": [
+        {
+          "id": "tuxletRust.notices",
+          "name": "Service Notices",
+          "type": "webview",
+          "when": "tuxletRust.hasNotices"
+        },
+        {
+          "id": "tuxletRust.environments",
+          "name": "Your Environments"
+        },
+        {
+          "id": "tuxletRust.operations",
+          "name": "Recent Operations"
+        },
+        {
+          "id": "tuxletRust.adminVms",
+          "name": "Admin: Subscription VMs"
+        }
+      ]
+    },
+    "chatAgents": [
+      {
+        "path": "./agents/tuxlet-vm-doctor.agent.md"
+      }
+    ],
+    "commands": [
+      {
+        "command": "tuxletRust.open",
+        "title": "Open Tuxlet Mock"
+      },
+      {
+        "command": "tuxletRust.previewNotices",
+        "title": "Tuxlet Mock: Preview Service Notices"
+      },
+      {
+        "command": "tuxletRust.refreshNotices",
+        "title": "Refresh Service Notices",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tuxletRust.resetNoticeDismissals",
+        "title": "Tuxlet Mock: Reset Notice Dismissals"
+      },
+      {
+        "command": "tuxletRust.selectAdminSubscription",
+        "title": "Admin: Select Subscription"
+      },
+      {
+        "command": "tuxletRust.manageSubscription",
+        "title": "Open Subscription Management",
+        "icon": "$(table)"
+      },
+      {
+        "command": "tuxletRust.refreshAdmin",
+        "title": "Refresh Subscription VMs",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tuxletRust.unprovision",
+        "title": "Unprovision Infrastructure (Admin)"
+      },
+      {
+        "command": "tuxletRust.refresh",
+        "title": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tuxletRust.switchContext",
+        "title": "Switch Context"
+      },
+      {
+        "command": "tuxletRust.create",
+        "title": "Create Environment",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tuxletRust.show",
+        "title": "Open Full Details",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "tuxletRust.connect",
+        "title": "Open SSH Terminal",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "tuxletRust.connectVsCode",
+        "title": "Connect with VS Code",
+        "icon": "$(remote)"
+      },
+      {
+        "command": "tuxletRust.fix",
+        "title": "Fix VM",
+        "icon": "$(wrench)"
+      },
+      {
+        "command": "tuxletRust.start",
+        "title": "Start",
+        "icon": "$(play)"
+      },
+      {
+        "command": "tuxletRust.stop",
+        "title": "Stop",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "tuxletRust.restart",
+        "title": "Restart",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "tuxletRust.delete",
+        "title": "Delete",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "tuxletRust.doctor",
+        "title": "Doctor"
+      },
+      {
+        "command": "tuxletRust.resumeOperation",
+        "title": "Resume Operation"
+      },
+      {
+        "command": "tuxletRust.openDeployment",
+        "title": "Open Deployment in Azure Portal",
+        "icon": "$(link-external)"
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "tuxletRust.adminVms",
+        "contents": "Browse and manage all VMs in a subscription (static mock; no RBAC check).\n[Select Subscription](command:tuxletRust.selectAdminSubscription)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "tuxletRust.manageSubscription",
+          "when": "view == tuxletRust.adminVms",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tuxletRust.previewNotices",
+          "when": "view == tuxletRust.notices",
+          "group": "1_notices@1"
+        },
+        {
+          "command": "tuxletRust.refreshNotices",
+          "when": "view == tuxletRust.notices",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tuxletRust.selectAdminSubscription",
+          "when": "view == tuxletRust.adminVms",
+          "group": "1_admin@1"
+        },
+        {
+          "command": "tuxletRust.unprovision",
+          "when": "view == tuxletRust.adminVms",
+          "group": "9_danger@1"
+        },
+        {
+          "command": "tuxletRust.refreshAdmin",
+          "when": "view == tuxletRust.adminVms",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tuxletRust.create",
+          "when": "view == tuxletRust.environments",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tuxletRust.refresh",
+          "when": "view == tuxletRust.environments || view == tuxletRust.operations",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "tuxletRust.connectVsCode",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "inline@1"
+        },
+        {
+          "command": "tuxletRust.connect",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_connect@1"
+        },
+        {
+          "command": "tuxletRust.fix",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "2_diagnostics@1"
+        },
+        {
+          "command": "tuxletRust.start",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_lifecycle@1"
+        },
+        {
+          "command": "tuxletRust.stop",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_lifecycle@2"
+        },
+        {
+          "command": "tuxletRust.restart",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_lifecycle@3"
+        },
+        {
+          "command": "tuxletRust.show",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "2_details@1"
+        },
+        {
+          "command": "tuxletRust.delete",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "9_danger@1"
+        },
+        {
+          "command": "tuxletRust.openDeployment",
+          "when": "viewItem == tuxletDeploymentOperation || viewItem == tuxletInterruptedDeploymentOperation",
+          "group": "2_details@1"
+        },
+        {
+          "command": "tuxletRust.resumeOperation",
+          "when": "viewItem == tuxletInterruptedOperation || viewItem == tuxletInterruptedDeploymentOperation",
+          "group": "inline@1"
+        }
+      ]
+    }
+  }
+}
