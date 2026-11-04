@@ -28,8 +28,9 @@ engineering policy.
 | What needs to be preserved? | Use |
 | --- | --- |
 | One durable choice and its rationale | ADR in `docs/adr` |
-| How a whole system fits together | Design or specification in the owning docs area |
-| Work breakdown, sequencing, rollout, or rollback | Implementation plan in `docs/internal` or the owning docs area |
+| How a whole system fits together | Design in [docs/internal](../internal/README.md) |
+| Required behavior, contracts, and acceptance criteria | Specification in [docs/specs](../specs/README.md) |
+| Work breakdown, sequencing, rollout, or rollback | Implementation plan in [docs/internal/plans](../internal/plans/README.md), or a linked work item |
 | Current behavior, operating steps, or user instructions | Architecture/overview, runbook/how-to, or user documentation |
 
 Use the PR description for the scope, motivation, risk, and validation of the

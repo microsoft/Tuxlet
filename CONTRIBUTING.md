@@ -4,8 +4,16 @@ Thank you for your interest in contributing to Tuxlet! We are currently designin
 
 ## How to interact with and create design artifacts
 
-- `docs/adr` proposed and confirmed architectural decisions
-- `docs/internal` where misc project files, specs, requirements can live
+- [docs/adr](docs/adr/README.md): human-owned architectural decisions and rationale.
+- [docs/internal](docs/internal/README.md): human-oriented designs, exploration, and notes.
+- [docs/specs](docs/specs/README.md): AI-maintained, human-reviewed behavioral specifications.
+- [docs/internal/plans](docs/internal/plans/README.md): optional AI-maintained implementation plans.
+
+Write designs and ADRs for people. Use the `design-to-spec` skill to translate
+them into a draft spec, then review the requirements and resolve blocking
+questions. Use `spec-to-work` on the approved spec to draft a plan and work items.
+Publishing work items and starting implementation require separate authorization.
+See the [spec workflow and template](docs/specs/README.md) for the lightweight process.
 
 ## What belongs in this repo
 
