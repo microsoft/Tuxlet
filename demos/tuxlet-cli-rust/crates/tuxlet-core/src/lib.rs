@@ -1,6 +1,6 @@
 //! Domain model, demo data, and an in-memory simulated service for the Tuxlet CLI demo.
 //!
-//! This crate has no I/O. The `tux` binary and the `tux-tui` crate are thin layers over it.
+//! This crate has no I/O. The `tux` binary is a thin layer over it.
 
 mod error;
 mod fixtures;

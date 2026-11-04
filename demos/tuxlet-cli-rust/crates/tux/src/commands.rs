@@ -25,13 +25,9 @@ pub fn run(cli: &Cli, term: &mut Terminal) -> Result<()> {
         writeln!(term.out, "{}", Cli::command().render_help().ansi())?;
         return Ok(());
     };
-    match command {
-        Command::Completions { shell } => {
-            clap_complete::generate(*shell, &mut Cli::command(), "tux", &mut term.out);
-            return Ok(());
-        }
-        Command::Tui => return run_tui(term, cli.global.scenario),
-        _ => {}
+    if let Command::Completions { shell } = command {
+        clap_complete::generate(*shell, &mut Cli::command(), "tux", &mut term.out);
+        return Ok(());
     }
 
     let scenario = cli.global.scenario;
@@ -54,13 +50,6 @@ pub fn run(cli: &Cli, term: &mut Terminal) -> Result<()> {
     let width = term.width();
     render::write_reply(&mut term.out, term.format, &reply, width)?;
     Ok(())
-}
-
-fn run_tui(term: &Terminal, scenario: NoticeScenario) -> Result<()> {
-    if !term.has_tty() {
-        bail!("`tux tui` needs an interactive terminal; run it directly in a terminal window.");
-    }
-    tux_tui::run(MockService::new(), scenario)
 }
 
 /// Create and resume start background deployments, which are worth watching.
@@ -246,7 +235,7 @@ fn dispatch(
             reply(View::Notices, &service.notices(target, scenario, now())?)
         }
 
-        Command::Tui | Command::Completions { .. } => unreachable!("handled before dispatch"),
+        Command::Completions { .. } => unreachable!("handled before dispatch"),
     }
 }
 

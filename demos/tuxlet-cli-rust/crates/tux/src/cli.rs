@@ -7,7 +7,7 @@ use tuxlet_core::{Mode, NoticeScenario};
 
 const AFTER_HELP: &str = "\
 All data is simulated and kept in memory; no Azure resource is ever touched.
-Run `tux tui` for the interactive terminal UI. See the demo README for a guided tour.";
+See the demo README for a guided tour.";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -168,8 +168,6 @@ pub enum Command {
     #[command(subcommand)]
     Notices(NoticesCommand),
 
-    /// Open the interactive terminal UI.
-    Tui,
     /// Print a shell completion script.
     Completions {
         /// The shell to generate for.

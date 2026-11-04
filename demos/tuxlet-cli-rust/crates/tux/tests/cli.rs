@@ -324,12 +324,3 @@ fn completions_are_generated_for_each_shell() {
             .stdout(predicate::str::contains("tux"));
     }
 }
-
-#[test]
-fn the_tui_refuses_to_start_without_a_terminal() {
-    tux()
-        .arg("tui")
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("interactive terminal"));
-}

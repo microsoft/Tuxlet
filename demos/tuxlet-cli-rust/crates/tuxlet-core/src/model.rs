@@ -1,4 +1,4 @@
-//! Domain types shared by the CLI and the TUI.
+//! Domain types for the CLI and its machine-readable client interface.
 //!
 //! Serialized field names are camelCase so machine output matches the TypeScript client mock.
 

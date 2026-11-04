@@ -105,8 +105,4 @@ impl Terminal {
     pub fn can_animate(&self) -> bool {
         self.format.is_human() && !self.non_interactive && self.stderr_tty
     }
-
-    pub fn has_tty(&self) -> bool {
-        self.stdin_tty && self.stdout_tty
-    }
 }

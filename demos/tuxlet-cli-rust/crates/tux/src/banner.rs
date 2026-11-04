@@ -31,7 +31,7 @@ fn scope_for(command: &Command) -> Option<Scope> {
     let context = |name: &Option<String>| Some(Scope::Context(name.clone()));
     match command {
         // These print machine-friendly or self-describing output, so a banner would only add noise.
-        Command::Version | Command::Completions { .. } | Command::Tui | Command::Notices(_) => None,
+        Command::Version | Command::Completions { .. } | Command::Notices(_) => None,
         Command::Show(args) => environment(&args.environment),
         Command::Start(args)
         | Command::Stop(args)

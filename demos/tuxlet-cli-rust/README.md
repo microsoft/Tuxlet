@@ -1,9 +1,8 @@
 # Tuxlet CLI demo (Rust)
 
-A Rust demo of the `tux` command line and an interactive terminal UI, built to show what the
-commands proposed in [`docs/adr/2026-11-03-cli-commands.md`](../../docs/adr/2026-11-03-cli-commands.md)
-would feel like. It mirrors the TypeScript [client mock](../tuxlet-client-mock/README.md), but as a
-single native binary with a full-screen `tux tui` mode.
+A Rust demo of the `tux` command line, built to show what the commands proposed in
+[`docs/adr/2026-11-03-cli-commands.md`](../../docs/adr/2026-11-03-cli-commands.md) would feel like.
+It mirrors the TypeScript [client mock](../tuxlet-client-mock/README.md).
 
 > **Mock only.** The demo never authenticates, calls Azure or GitHub, opens a tunnel, edits SSH
 > configuration, or writes to disk. Every command runs against seeded in-memory data, and every
@@ -21,8 +20,6 @@ single native binary with a full-screen `tux tui` mode.
   infrastructure.
 - **Scriptable output** - `-o table|json|jsonl`, clean stdout, advisory banners on stderr, and
   stable exit codes.
-- **TUI** - `tux tui` opens a tabbed, keyboard-driven view of the same data with every command
-  reachable by a single key, a row menu, or a searchable command palette.
 - **VS Code extension** - [`vscode-extension`](vscode-extension/README.md) mirrors the TypeScript
   VS Code mock exactly but gets all of its data by running `tux --output json`.
 
@@ -62,7 +59,6 @@ Or skip the build step and run through Cargo, which compiles on demand:
 
 ```powershell
 cargo run --release -p tux -- list
-cargo run --release -p tux -- tui
 ```
 
 Everything below assumes `tux` is on your `PATH`.
@@ -74,13 +70,9 @@ Everything below assumes `tux` is on your `PATH`.
   connection, and three operations (one running, one interrupted, one finished).
 - **The CLI is stateless.** Each `tux` process starts from the same data, so a `create` is not
   visible to a later `tux list`. That is deliberate: every walkthrough step is repeatable.
-- **The TUI is stateful.** `tux tui` keeps one in-memory service for the whole session, so a
-  created VM progresses through an operation and then appears in the list, a stopped VM stays
-  stopped, and a deleted VM disappears until you quit.
-- **Notice scenarios.** Service notices are shown as banners at the bottom of the TUI and on stderr
-  after table output. Choose a scenario with `--scenario` or `TUX_MOCK_SCENARIO`:
-  `outage` (default), `announcement`, `announcement-updated`, `resolved`, `stale`, `unavailable`,
-  or `clear`. In the TUI, press `S` to cycle through them.
+- **Notice scenarios.** Service notices are shown on stderr after table output. Choose a scenario
+  with `--scenario` or `TUX_MOCK_SCENARIO`: `outage` (default), `announcement`,
+  `announcement-updated`, `resolved`, `stale`, `unavailable`, or `clear`.
 
 ## Walkthrough: the CLI
 
@@ -216,85 +208,6 @@ output honors `--color auto|always|never`.
 tux completions powershell | Out-String | Invoke-Expression   # also: bash, zsh, fish, elvish
 ```
 
-## Walkthrough: the TUI
-
-```powershell
-tux tui
-tux tui --scenario announcement
-```
-
-`tux tui` needs an interactive terminal and exits with an error otherwise. It shows details beside
-the list at 110 columns or more and stacks them below the list in narrower terminals.
-
-### Layout
-
-- **Header** - active context, user, and notice scenario.
-- **Tabs** - `1` Environments, `2` Admin, `3` Catalog, `4` Operations, `5` Connections,
-  `6` Notices, `7` Contexts. Running operations show a badge on the Operations tab.
-- **List and details** - the selected row's details update as you move.
-- **Banners and status line** - service notices, then the result of your last command, which
-  fades after a few seconds.
-- **Footer** - the keys that apply to the selected row.
-
-### Keys
-
-| Keys | Action |
-| --- | --- |
-| `Tab` `Shift-Tab` / `h` `l` / `Left` `Right` / `1`-`7` | Switch tab |
-| `j` `k` / `Up` `Down` / `PgUp` `PgDn` / `Home` `End` | Move the selection |
-| `Enter` | Open the menu of actions for the selected row |
-| `/` | Filter rows as you type; `Esc` clears the filter |
-| `:` or `Ctrl-P` | Command palette: every command, searchable |
-| `?` | Help |
-| `q` or `Ctrl-C` | Quit |
-
-Environment actions, on the Environments tab:
-
-| Key | Command | Key | Command |
-| --- | --- | --- | --- |
-| `s` | `start` | `t` | `ssh` |
-| `x` | `stop` | `g` | `rdp` |
-| `r` | `restart` | `y` | `yubikey` |
-| `c` | `connect` | `p` | `connect --prepare` |
-| `e` | `connect --editor vscode` | `d` | `delete` (asks first) |
-
-Other tabs and global actions:
-
-| Key | Where | Command |
-| --- | --- | --- |
-| `n` | anywhere | `create` form with a live plan preview |
-| `x` or `d` | Connections | `connections close` |
-| `r` | Operations | `operations resume` |
-| `u` | Contexts | `context use` |
-| `v` / `U` | Contexts | `provision` / `unprovision` |
-| `o` / `e` | Contexts | `onboard-user` / `configure` |
-| `D` `V` `a` `A` | anywhere | `doctor`, `version`, `auth status`, `auth login` |
-| `i` | anywhere | `options create` |
-| `P` | anywhere | Toggle **dry-run mode** |
-| `S` | anywhere | Cycle the notice scenario |
-
-### Suggested path
-
-1. Start `tux tui`. Notice the outage banner and the 48% operation on the Operations tab (`4`).
-   It finishes within a few seconds and `tux-ai-lab` appears under Environments.
-2. Press `n`. Type a name (or leave it blank for a generated one), use `Tab` to move between
-   fields, `Left` `Right` to change the recipe, and watch the plan update.
-   Press `Enter`. You land on the Operations tab with a live progress bar; when it completes the
-   new VM appears in the list.
-3. On Environments, select `tux-kernel-lab` and press `s`. The state changes to running. Press `c`
-   to see the connection details, or `t` for the SSH command.
-4. Press `P` to enter dry-run mode, then try `x`, `d`, or `c`. Each command now only shows its plan.
-   Press `P` again to leave dry-run mode.
-5. Select a VM and press `d`. The plan appears in a confirmation dialog; `y` confirms, `n` or
-   `Esc` cancels.
-6. Press `7` for Contexts, select `team-dev`, and press `U`. The confirmation says `y` is
-   disabled because three VMs depend on it. Press `i` to include them, review the updated plan,
-   and cancel (or confirm) from there.
-7. Press `/`, type `kernel`, and see the filter narrow the list. `Esc` clears it.
-8. Press `:` and type `doc` to find and run `doctor` from the palette.
-9. Press `S` a few times to see how banners change per scenario. Press `?` for in-app help and
-   `q` to quit.
-
 ## Walkthrough: the VS Code extension
 
 [`vscode-extension`](vscode-extension/README.md) is the TypeScript VS Code mock re-wired to this
@@ -324,20 +237,18 @@ demos/tuxlet-cli-rust/
   Cargo.lock                 committed so the demo builds reproducibly
   crates/
     tuxlet-core/             the mock service: models, seeded data, commands, plans, errors
-    tux-tui/                 the ratatui interface, built on the core only
-    tux/                     the clap CLI binary: parsing, rendering, prompts, `tux tui`
+    tux/                     the clap CLI binary: parsing, rendering, and prompts
   vscode-extension/          VS Code mock that runs the tux binary (standalone npm package)
 ```
 
-The dependency direction is `tux` -> `tux-tui` -> `tuxlet-core`. The core has no I/O or terminal
-code, and both front ends call the same service methods and render the same `Outcome` values.
-That is the seam a real client would replace with calls to the Tuxlet service.
+The CLI depends on `tuxlet-core`; the VS Code mock invokes the CLI's JSON interface. The core has
+no I/O or terminal code, and the CLI renders the shared service outcomes for both people and
+scripts.
 
-Libraries: [clap](https://crates.io/crates/clap) (CLI), [ratatui](https://crates.io/crates/ratatui)
-(TUI), [serde](https://crates.io/crates/serde) (JSON), [anyhow](https://crates.io/crates/anyhow) and
-[thiserror](https://crates.io/crates/thiserror) (errors), [chrono](https://crates.io/crates/chrono)
-(time), [indicatif](https://crates.io/crates/indicatif) (progress), and
-[assert_cmd](https://crates.io/crates/assert_cmd) for tests.
+Libraries: [clap](https://crates.io/crates/clap) (CLI), [serde](https://crates.io/crates/serde)
+(JSON), [anyhow](https://crates.io/crates/anyhow) and [thiserror](https://crates.io/crates/thiserror)
+(errors), [chrono](https://crates.io/crates/chrono) (time), [indicatif](https://crates.io/crates/indicatif)
+(progress), and [assert_cmd](https://crates.io/crates/assert_cmd) for tests.
 
 ## Test and lint
 
@@ -349,8 +260,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 - `tuxlet-core` tests drive the service directly.
 - `tux` tests run the real binary and check streams, formats, exit codes, and safety rules.
-- `tux-tui` tests send key events to the app and assert on rendered screens, so the TUI is
-  covered without a terminal.
 - `vscode-extension` has its own suites, run with `npm test` in that folder; they use the built
   binary.
 

@@ -1,4 +1,4 @@
-//! Presentation helpers shared by every front end, so labels read the same in the CLI and the TUI.
+//! Presentation helpers for consistent CLI labels.
 
 /// Turns a camelCase JSON key into a label: `powerState` becomes "Power state", keeping acronyms upper-case.
 pub fn humanize(key: &str) -> String {

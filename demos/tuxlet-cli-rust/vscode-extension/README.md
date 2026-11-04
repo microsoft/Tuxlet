@@ -100,8 +100,7 @@ All visible titles, prompts, dialogs, messages, layouts, and the **Tuxlet VM Doc
 identical. The webview pages are copied from the TypeScript mock with no changes.
 
 As with the TypeScript mock, lists stay static: the CLI starts from the same seeded data on every
-run, so after **Start** on a stopped VM, **Refresh** still shows the original state. The
-[TUI](../README.md#walkthrough-the-tui) is the stateful way to see a VM change over time.
+run, so after **Start** on a stopped VM, **Refresh** still shows the original state.
 
 ## Project layout
 
