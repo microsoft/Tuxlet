@@ -5,14 +5,16 @@ import * as path from "path";
 export interface Environment {
   id: string;
   name: string;
-  context: string;
+  /** Null for VMs that Tuxlet does not manage. */
+  context: string | null;
   resourceGroup: string;
   region: string;
-  recipe: string;
+  /** Null for VMs that Tuxlet does not manage. */
+  recipe: string | null;
   vmSize: string;
   powerState: "running" | "deallocated";
   createdAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
   owner: string;
 }
 

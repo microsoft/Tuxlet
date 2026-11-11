@@ -191,6 +191,13 @@ test("activation registers every contributed command and view with tuxletRust id
     assert.ok(state.providers.has(id), `${id} has a tree provider`);
   }
   assert.deepEqual(state.webviewViews, ["tuxletRust.notices"]);
+  const menuItems = packageJson.contributes.menus["view/item/context"].flatMap((menu) =>
+    [...menu.when.matchAll(/viewItem == (\w+)/gu)].map((match) => match[1])
+  );
+  assert.ok(menuItems.length > 0);
+  for (const value of menuItems) {
+    assert.ok(value.startsWith("tuxletRust"), `${value} does not collide with the TypeScript mock's tree items`);
+  }
 });
 
 test("the status bar item matches the mock and the default outage notice shows", async () => {
@@ -218,7 +225,7 @@ test("the environments tree lists VMs with eight detail rows each", async () => 
   const roots = await provider.getChildren();
   assert.ok(roots.length > 0);
   const [first] = roots;
-  assert.equal(first.contextValue, "tuxletEnvironment");
+  assert.equal(first.contextValue, "tuxletRustEnvironment");
   assert.equal(first.id, first.environment.id);
   assert.equal(first.description, `${first.environment.powerState} - ${first.environment.recipe}`);
   const details = await provider.getChildren(first);
@@ -235,13 +242,13 @@ test("the operations tree shows at most eight operations with steps and deployme
   assert.ok(roots.length > 0 && roots.length <= 8);
   const deployment = roots.find((item) => item.operation.deploymentId);
   assert.ok(deployment);
-  assert.equal(deployment.contextValue, "tuxletDeploymentOperation");
+  assert.equal(deployment.contextValue, "tuxletRustDeploymentOperation");
   assert.match(deployment.description, /^\d+% - /u);
   const steps = await provider.getChildren(deployment);
   assert.equal(steps.length, deployment.operation.steps.length);
-  assert.equal(steps[0].contextValue, "tuxletOperationStep");
+  assert.equal(steps[0].contextValue, "tuxletRustOperationStep");
   const interrupted = roots.find((item) => item.operation.status === "interrupted");
-  assert.match(interrupted.contextValue, /^tuxletInterrupted/u);
+  assert.match(interrupted.contextValue, /^tuxletRustInterrupted/u);
 });
 
 test("selecting an admin subscription fills the admin pane and opens management", async () => {
@@ -290,6 +297,43 @@ test("subscription management actions are routed to the CLI and the user is told
 
   await panel.send({ action: "start", resourceId: "missing" });
   assert.equal(state.messages.at(-1).text, "Select a VM from this subscription before managing it.");
+});
+
+test("an unmanaged VM opens details with placeholders for its missing Tuxlet fields", async () => {
+  const state = await activateExtension();
+  await state.run("tuxletRust.manageSubscription", contoso);
+  const [subscription] = state.panels;
+  const tux = new Tux(() => locateTux({ extensionPath }));
+  const unmanaged = (await tux.run(["list", "--subscription", contoso])).find((value) => value.recipe === null);
+  assert.ok(unmanaged, "the fixture includes a VM that Tuxlet does not manage");
+
+  await subscription.send({ action: "details", resourceId: unmanaged.id });
+
+  assert.ok(!state.messages.some((value) => value.level === "error"));
+  const details = state.panels.at(-1);
+  assert.equal(details.title, `${unmanaged.name} | Details`);
+  for (const label of ["Recipe", "Context", "Expires"]) {
+    assert.match(details.webview.html, new RegExp(`>${label}</div><div class="value">None<`, "u"));
+  }
+});
+
+test("webview actions report a rejected CLI call instead of dropping it", async () => {
+  const state = await activateExtension();
+  await state.run("tuxletRust.manageSubscription", contoso);
+  const [subscription] = state.panels;
+  const roots = await state.providers.get("tuxletRust.environments").getChildren();
+  await state.run("tuxletRust.show", roots[0]);
+  const details = state.panels.at(-1);
+  state.config.cliPath = path.join(extensionPath, "does-not-exist", "tux");
+
+  await subscription.send({ action: "refresh" });
+  assert.equal(state.messages.at(-1).level, "error");
+  assert.match(state.messages.at(-1).text, /^Tuxlet Mock: The configured tux binary was not found/u);
+
+  const reported = state.messages.length;
+  await details.send({ action: "start" });
+  assert.equal(state.messages.length, reported + 1);
+  assert.match(state.messages.at(-1).text, /^Tuxlet Mock: The configured tux binary was not found/u);
 });
 
 test("environment details open a panel whose actions drive the extension", async () => {
@@ -361,8 +405,13 @@ test("create validates the name and hands the answers to the CLI", async () => {
   });
   state.inputs.push((options) => {
     assert.equal(options.value, `tux-${recipeId}`);
-    assert.equal(options.validateInput("Bad Name"), "Use 3-41 lowercase letters, numbers, or hyphens.");
-    assert.equal(options.validateInput("good-name"), undefined);
+    const invalid = "Use 3-40 lowercase letters, numbers, or hyphens, starting with a letter and not ending with a hyphen.";
+    for (const name of ["Bad Name", "ab", "1abc", "trailing-", `a${"b".repeat(40)}`]) {
+      assert.equal(options.validateInput(name), invalid, name);
+    }
+    for (const name of ["good-name", "abc", `a${"b".repeat(39)}`]) {
+      assert.equal(options.validateInput(name), undefined, name);
+    }
     return "tux-demo-vm";
   });
   state.picks.push((sizes) => sizes[0]);

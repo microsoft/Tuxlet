@@ -229,52 +229,52 @@
       "view/item/context": [
         {
           "command": "tuxletRust.connectVsCode",
-          "when": "viewItem == tuxletEnvironment",
+          "when": "viewItem == tuxletRustEnvironment",
           "group": "inline@1"
         },
         {
           "command": "tuxletRust.connect",
-          "when": "viewItem == tuxletEnvironment",
+          "when": "viewItem == tuxletRustEnvironment",
           "group": "1_connect@1"
         },
         {
           "command": "tuxletRust.fix",
-          "when": "viewItem == tuxletEnvironment",
+          "when": "viewItem == tuxletRustEnvironment",
           "group": "2_diagnostics@1"
         },
         {
           "command": "tuxletRust.start",
-          "when": "viewItem == tuxletEnvironment",
+          "when": "viewItem == tuxletRustEnvironment",
           "group": "1_lifecycle@1"
         },
         {
           "command": "tuxletRust.stop",
-          "when": "viewItem == tuxletEnvironment",
+          "when": "viewItem == tuxletRustEnvironment",
           "group": "1_lifecycle@2"
         },
         {
           "command": "tuxletRust.restart",
-          "when": "viewItem == tuxletEnvironment",
+          "when": "viewItem == tuxletRustEnvironment",
           "group": "1_lifecycle@3"
         },
         {
           "command": "tuxletRust.show",
-          "when": "viewItem == tuxletEnvironment",
+          "when": "viewItem == tuxletRustEnvironment",
           "group": "2_details@1"
         },
         {
           "command": "tuxletRust.delete",
-          "when": "viewItem == tuxletEnvironment",
+          "when": "viewItem == tuxletRustEnvironment",
           "group": "9_danger@1"
         },
         {
           "command": "tuxletRust.openDeployment",
-          "when": "viewItem == tuxletDeploymentOperation || viewItem == tuxletInterruptedDeploymentOperation",
+          "when": "viewItem == tuxletRustDeploymentOperation || viewItem == tuxletRustInterruptedDeploymentOperation",
           "group": "2_details@1"
         },
         {
           "command": "tuxletRust.resumeOperation",
-          "when": "viewItem == tuxletInterruptedOperation || viewItem == tuxletInterruptedDeploymentOperation",
+          "when": "viewItem == tuxletRustInterruptedOperation || viewItem == tuxletRustInterruptedDeploymentOperation",
           "group": "inline@1"
         }
       ]

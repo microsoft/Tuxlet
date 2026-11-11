@@ -111,10 +111,10 @@ class EnvironmentItem extends vscode.TreeItem {
   constructor(readonly environment: Environment) {
     super(environment.name, vscode.TreeItemCollapsibleState.Collapsed);
     this.id = environment.id;
-    this.description = `${environment.powerState} - ${environment.recipe}`;
+    this.description = `${environment.powerState} - ${environment.recipe ?? "unmanaged"}`;
     this.tooltip = `${environment.name}\n${environment.vmSize}\n${environment.region}\n${environment.resourceGroup}`;
     this.iconPath = new vscode.ThemeIcon(environment.powerState === "running" ? "vm-running" : "vm");
-    this.contextValue = "tuxletEnvironment";
+    this.contextValue = "tuxletRustEnvironment";
   }
 }
 
@@ -125,7 +125,7 @@ class EnvironmentDetailItem extends vscode.TreeItem {
     this.description = value;
     this.tooltip = `${label}: ${value}`;
     this.iconPath = icon;
-    this.contextValue = "tuxletEnvironmentDetail";
+    this.contextValue = "tuxletRustEnvironmentDetail";
   }
 }
 
@@ -149,7 +149,7 @@ class AdminStatisticItem extends vscode.TreeItem {
     this.tooltip = label === "Users"
       ? `${count} distinct VM owners in this subscription; not all onboarded users.`
       : `${count} VMs across all resource groups in this subscription.`;
-    this.contextValue = "tuxletAdminStatistic";
+    this.contextValue = "tuxletRustAdminStatistic";
   }
 }
 
@@ -202,7 +202,7 @@ function environmentDetails(environment: Environment): EnvironmentDetailItem[] {
       new vscode.ThemeIcon("circle-filled", statusColor)
     ),
     new EnvironmentDetailItem(environment, "size", "VM size", environment.vmSize, new vscode.ThemeIcon("server")),
-    new EnvironmentDetailItem(environment, "recipe", "Recipe", environment.recipe, new vscode.ThemeIcon("package")),
+    new EnvironmentDetailItem(environment, "recipe", "Recipe", environment.recipe ?? "None", new vscode.ThemeIcon("package")),
     new EnvironmentDetailItem(environment, "region", "Region", environment.region, new vscode.ThemeIcon("globe")),
     new EnvironmentDetailItem(
       environment,
@@ -212,7 +212,7 @@ function environmentDetails(environment: Environment): EnvironmentDetailItem[] {
       new vscode.ThemeIcon("folder")
     ),
     new EnvironmentDetailItem(environment, "owner", "Owner", environment.owner, new vscode.ThemeIcon("account")),
-    new EnvironmentDetailItem(environment, "expires", "Expires", environment.expiresAt, new vscode.ThemeIcon("calendar")),
+    new EnvironmentDetailItem(environment, "expires", "Expires", environment.expiresAt ?? "None", new vscode.ThemeIcon("calendar")),
     new EnvironmentDetailItem(environment, "resource-id", "Resource ID", environment.id, new vscode.ThemeIcon("symbol-key"))
   ];
 }
@@ -248,11 +248,11 @@ class OperationItem extends vscode.TreeItem {
     );
     this.contextValue = operation.deploymentId
       ? operation.status === "interrupted"
-        ? "tuxletInterruptedDeploymentOperation"
-        : "tuxletDeploymentOperation"
+        ? "tuxletRustInterruptedDeploymentOperation"
+        : "tuxletRustDeploymentOperation"
       : operation.status === "interrupted"
-        ? "tuxletInterruptedOperation"
-        : "tuxletOperation";
+        ? "tuxletRustInterruptedOperation"
+        : "tuxletRustOperation";
   }
 }
 
@@ -271,7 +271,7 @@ class OperationStepItem extends vscode.TreeItem {
             ? "loading~spin"
             : "circle-outline"
     );
-    this.contextValue = "tuxletOperationStep";
+    this.contextValue = "tuxletRustOperationStep";
   }
 }
 
@@ -351,7 +351,10 @@ async function createEnvironment(environments: EnvironmentProvider, operations: 
   const name = await vscode.window.showInputBox({
     title: "Create Environment: Name",
     value: `tux-${recipe.recipe.id}`,
-    validateInput: (value) => (/^[a-z][a-z0-9-]{2,40}$/u.test(value) ? undefined : "Use 3-41 lowercase letters, numbers, or hyphens.")
+    validateInput: (value) =>
+      /^(?=.{3,40}$)[a-z][a-z0-9-]*[a-z0-9]$/u.test(value)
+        ? undefined
+        : "Use 3-40 lowercase letters, numbers, or hyphens, starting with a letter and not ending with a hyphen."
   });
   if (!name) return;
   const size = await vscode.window.showQuickPick(recipe.recipe.sizes, {
@@ -442,7 +445,7 @@ async function showSubscriptionManagement(
     selected, values, panel.webview.cspSource, randomBytes(16).toString("base64"), banner
   );
   await notices.attachPanel(panel, { subscriptionId }, document);
-  panel.webview.onDidReceiveMessage(async (message: { action?: string; resourceId?: string } & NoticeMessage) => {
+  panel.webview.onDidReceiveMessage(reportFailures(async (message: { action?: string; resourceId?: string } & NoticeMessage) => {
     if (message.noticeAction) {
       await notices.handleMessage(message, { subscriptionId });
       return;
@@ -488,7 +491,18 @@ async function showSubscriptionManagement(
       default:
         void vscode.window.showErrorMessage(`Unsupported subscription action "${message.action}".`);
     }
-  });
+  }));
+}
+
+/** Webview message handlers run outside a command, so report their failures instead of dropping them. */
+function reportFailures<T>(handler: (message: T) => Promise<void>): (message: T) => Promise<void> {
+  return async (message) => {
+    try {
+      await handler(message);
+    } catch (error) {
+      void vscode.window.showErrorMessage(`Tuxlet Mock: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
 }
 
 async function showEnvironment(
@@ -512,7 +526,7 @@ async function showEnvironment(
       banner
     )
   );
-  panel.webview.onDidReceiveMessage(async (message: { action?: string } & NoticeMessage) => {
+  panel.webview.onDidReceiveMessage(reportFailures(async (message: { action?: string } & NoticeMessage) => {
     if (message.noticeAction) {
       await notices.handleMessage(message, { resourceId: environment.id });
       return;
@@ -540,7 +554,7 @@ async function showEnvironment(
         await deleteEnvironment(item, environments, operations);
         break;
     }
-  });
+  }));
 }
 
 async function connect(item: EnvironmentItem | undefined, operations: OperationProvider): Promise<void> {
@@ -641,7 +655,7 @@ async function fixEnvironment(item?: EnvironmentItem): Promise<void> {
     "",
     "VM context:",
     `- Power state: ${environment.powerState}`,
-    `- Recipe: ${environment.recipe}`,
+    `- Recipe: ${environment.recipe ?? "None"}`,
     `- VM size: ${environment.vmSize}`,
     `- Region: ${environment.region}`,
     `- Resource group: ${environment.resourceGroup}`,

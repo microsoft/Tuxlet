@@ -129,14 +129,14 @@ export function subscriptionHtml(context: Context, environments: Environment[], 
 export function environmentHtml(environment: Environment, cspSource: string, nonce: string, banner: string): string {
   const rows: Array<[string, string]> = [
     ["Power state", environment.powerState],
-    ["Recipe", environment.recipe],
+    ["Recipe", environment.recipe ?? "None"],
     ["VM size", environment.vmSize],
-    ["Context", environment.context],
+    ["Context", environment.context ?? "None"],
     ["Region", environment.region],
     ["Resource group", environment.resourceGroup],
     ["Owner", environment.owner],
     ["Created", environment.createdAt],
-    ["Expires", environment.expiresAt],
+    ["Expires", environment.expiresAt ?? "None"],
     ["Resource ID", environment.id]
   ];
   return `<!doctype html>
