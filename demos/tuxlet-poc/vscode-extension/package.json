@@ -1,0 +1,290 @@
+{
+  "name": "tuxlet-poc-extension",
+  "displayName": "Tuxlet (PoC)",
+  "description": "Thin VS Code client for the Tuxlet Azure PoC.",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "publisher": "tuxlet",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "dist/extension.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "build:cli": "cargo +stable build --release --locked --package tux --manifest-path ../Cargo.toml",
+    "test": "npm run build:cli && npm run build && node --test tests/"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.95.0",
+    "typescript": "^5.7.2"
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Tuxlet (PoC)",
+      "properties": {
+        "tuxletPoc.configPath": {
+          "type": "string",
+          "default": "",
+          "description": "Absolute path to private deployment JSON. Empty uses TUX_POC_CONFIG or the CLI default."
+        },
+        "tuxletPoc.catalogPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional absolute path to a local recipe catalog."
+        },
+        "tuxletPoc.cliPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the `tux` binary. Leave empty to use `TUX_POC_CLI_PATH`, then `target/release/tux` or `target/debug/tux` in the Rust demo workspace."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tuxletPoc",
+          "title": "Tuxlet",
+          "icon": "$(cloud)"
+        }
+      ]
+    },
+    "views": {
+      "tuxletPoc": [
+        {
+          "id": "tuxletPoc.notices",
+          "name": "Service Notices",
+          "type": "webview",
+          "when": "tuxletPoc.hasNotices"
+        },
+        {
+          "id": "tuxletPoc.environments",
+          "name": "Your Environments"
+        },
+        {
+          "id": "tuxletPoc.operations",
+          "name": "Recent Operations"
+        },
+        {
+          "id": "tuxletPoc.adminVms",
+          "name": "Admin: Subscription VMs",
+          "when": "tuxletPoc.isAdmin"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "tuxletPoc.open",
+        "title": "Open Tuxlet PoC"
+      },
+      {
+        "command": "tuxletPoc.refreshNotices",
+        "title": "Refresh Service Notices",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tuxletPoc.resetNoticeDismissals",
+        "title": "Tuxlet PoC: Reset Notice Dismissals"
+      },
+      {
+        "command": "tuxletPoc.selectAdminSubscription",
+        "title": "Admin: Select Subscription"
+      },
+      {
+        "command": "tuxletPoc.manageSubscription",
+        "title": "Open Subscription Management",
+        "icon": "$(table)"
+      },
+      {
+        "command": "tuxletPoc.refreshAdmin",
+        "title": "Refresh Subscription VMs",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tuxletPoc.unprovision",
+        "title": "Unprovision Infrastructure (Admin)"
+      },
+      {
+        "command": "tuxletPoc.refresh",
+        "title": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tuxletPoc.switchContext",
+        "title": "Switch Context"
+      },
+      {
+        "command": "tuxletPoc.create",
+        "title": "Create Environment",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tuxletPoc.show",
+        "title": "Open Full Details",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "tuxletPoc.connect",
+        "title": "Open SSH Terminal",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "tuxletPoc.connectVsCode",
+        "title": "Connect with VS Code",
+        "icon": "$(remote)"
+      },
+      {
+        "command": "tuxletPoc.rdp",
+        "title": "Prepare Remote Desktop",
+        "icon": "$(wrench)"
+      },
+      {
+        "command": "tuxletPoc.start",
+        "title": "Start",
+        "icon": "$(play)"
+      },
+      {
+        "command": "tuxletPoc.stop",
+        "title": "Stop",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "tuxletPoc.restart",
+        "title": "Restart",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "tuxletPoc.delete",
+        "title": "Delete",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "tuxletPoc.doctor",
+        "title": "Doctor"
+      },
+      {
+        "command": "tuxletPoc.resumeOperation",
+        "title": "Resume Operation"
+      },
+      {
+        "command": "tuxletPoc.openDeployment",
+        "title": "Open Deployment in Azure Portal",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "tuxletPoc.showLogs",
+        "title": "Tuxlet PoC: Show Logs",
+        "icon": "$(output)"
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "tuxletPoc.adminVms",
+        "contents": "Browse subscription VMs after the CLI's central Azure-permission check.\n[Select Subscription](command:tuxletPoc.selectAdminSubscription)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "tuxletPoc.manageSubscription",
+          "when": "view == tuxletPoc.adminVms",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tuxletPoc.refreshNotices",
+          "when": "view == tuxletPoc.notices",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tuxletPoc.selectAdminSubscription",
+          "when": "view == tuxletPoc.adminVms",
+          "group": "1_admin@1"
+        },
+        {
+          "command": "tuxletPoc.unprovision",
+          "when": "view == tuxletPoc.adminVms",
+          "group": "9_danger@1"
+        },
+        {
+          "command": "tuxletPoc.refreshAdmin",
+          "when": "view == tuxletPoc.adminVms",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tuxletPoc.create",
+          "when": "view == tuxletPoc.environments",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tuxletPoc.refresh",
+          "when": "view == tuxletPoc.environments || view == tuxletPoc.operations",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tuxletPoc.showLogs",
+          "when": "view == tuxletPoc.environments || view == tuxletPoc.operations || view == tuxletPoc.adminVms",
+          "group": "9_logs@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "tuxletPoc.connectVsCode",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "inline@1"
+        },
+        {
+          "command": "tuxletPoc.connect",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_connect@1"
+        },
+        {
+          "command": "tuxletPoc.rdp",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "2_diagnostics@1"
+        },
+        {
+          "command": "tuxletPoc.start",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_lifecycle@1"
+        },
+        {
+          "command": "tuxletPoc.stop",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_lifecycle@2"
+        },
+        {
+          "command": "tuxletPoc.restart",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "1_lifecycle@3"
+        },
+        {
+          "command": "tuxletPoc.show",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "2_details@1"
+        },
+        {
+          "command": "tuxletPoc.delete",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "9_danger@1"
+        },
+        {
+          "command": "tuxletPoc.openDeployment",
+          "when": "viewItem == tuxletDeploymentOperation || viewItem == tuxletInterruptedDeploymentOperation",
+          "group": "2_details@1"
+        },
+        {
+          "command": "tuxletPoc.resumeOperation",
+          "when": "viewItem == tuxletInterruptedOperation || viewItem == tuxletInterruptedDeploymentOperation",
+          "group": "inline@1"
+        }
+      ]
+    }
+  }
+}

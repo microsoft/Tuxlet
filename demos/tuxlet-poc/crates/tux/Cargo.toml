@@ -1,0 +1,41 @@
+[package]
+name = "tux"
+description = "Tuxlet Azure proof-of-concept CLI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+test-harness = ["tuxlet-core/test-harness"]
+
+[[bin]]
+name = "tux"
+path = "src/main.rs"
+
+[[bin]]
+name = "tux-fake-azure"
+path = "tests/support/fake_azure.rs"
+required-features = ["test-harness"]
+
+[dependencies]
+anstream = "1.0.0"
+anstyle = "1.0.14"
+anyhow = "1.0.104"
+clap = { version = "4.6.7", features = ["derive", "env"] }
+clap_complete = "4.6.11"
+indicatif = "0.18.6"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+terminal_size = "0.4.4"
+tuxlet-core = { path = "../tuxlet-core" }
+chrono = { version = "0.4", features = ["serde"] }
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
+tempfile = "3"
