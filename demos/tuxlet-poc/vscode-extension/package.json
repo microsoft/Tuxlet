@@ -142,8 +142,23 @@
       },
       {
         "command": "tuxletPoc.rdp",
-        "title": "Prepare Remote Desktop",
+        "title": "Open Remote Desktop",
         "icon": "$(wrench)"
+      },
+      {
+        "command": "tuxletPoc.rdpYubikey",
+        "title": "Open Remote Desktop with YubiKey",
+        "icon": "$(key)"
+      },
+      {
+        "command": "tuxletPoc.yubikey",
+        "title": "Forward YubiKey",
+        "icon": "$(key)"
+      },
+      {
+        "command": "tuxletPoc.stopYubikey",
+        "title": "Stop YubiKey Forwarding",
+        "icon": "$(debug-disconnect)"
       },
       {
         "command": "tuxletPoc.start",
@@ -248,6 +263,21 @@
           "command": "tuxletPoc.rdp",
           "when": "viewItem == tuxletEnvironment",
           "group": "2_diagnostics@1"
+        },
+        {
+          "command": "tuxletPoc.rdpYubikey",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "2_diagnostics@2"
+        },
+        {
+          "command": "tuxletPoc.yubikey",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "2_yubikey@1"
+        },
+        {
+          "command": "tuxletPoc.stopYubikey",
+          "when": "viewItem == tuxletEnvironment",
+          "group": "2_yubikey@2"
         },
         {
           "command": "tuxletPoc.start",

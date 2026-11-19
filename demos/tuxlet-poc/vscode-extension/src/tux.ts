@@ -73,6 +73,14 @@ export interface PreparedConnection {
   sshConfigFile?: string;
   address?: string;
   status?: string;
+  yubikey?: ConnectionSession;
+}
+
+export interface ConnectionSession {
+  id: string;
+  resourceId: string;
+  kind: string;
+  status: string;
 }
 
 export interface DoctorReport {

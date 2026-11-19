@@ -567,6 +567,21 @@ as the configured Linux user. xrdp listens only on guest loopback and is reached
 through SSH/Bastion. A self-signed xrdp certificate prompt may appear inside this
 SSH-protected path. Keep the connection worker alive until you finish.
 
+To forward a Windows YubiKey before opening Remote Desktop:
+
+```text
+tux rdp tux-poc-vm --yubikey
+tux rdp tux-poc-vm -y --bus-id BUS_ID
+```
+
+This reuses the [YubiKey setup and selection](#windows-yubikey-to-linux) below,
+including automatic guest prerequisite installation. RDP is prepared/launched only
+after forwarding is ready; forwarding failure stops the command. `-y` is shorthand
+for `--yubikey`, not a confirmation bypass. It also works with `--prepare`; JSON
+output includes the YubiKey session under `yubikey`. Close that session separately
+with `tux connections close SESSION_ID` when finished. Desktop setup/password are
+still required; `--yubikey` cannot be combined with `--setup`.
+
 ### Windows YubiKey to Linux
 
 This forwards a physical FIDO2-capable YubiKey, not your SSH agent. It can temporarily
@@ -596,13 +611,26 @@ performed with your own key and its normal touch/PIN prompts.
    substitutes another broker version and refuses to downgrade a newer broker.
    Package installation does not prove broker login; application authentication
    still needs the user's desktop/session and normal consent/PIN/touch prompts.
-4. Back on Windows, forward the selected device (this also performs guest setup
+4. Back on Windows, forward the device (this also performs guest setup
    before attachment, so `--setup` is optional):
 
    ```text
-   tux yubikey tux-poc-vm --bus-id BUS_ID
+   tux yubikey tux-poc-vm
    tux connections list
    ```
+
+   The CLI automatically selects a single supported, explicitly shared, unattached
+   YubiKey. If several are eligible, an interactive terminal shows a numbered bus-ID
+   picker. Non-interactive, redirected, and JSON callers must specify
+   `--bus-id BUS_ID` when several keys are eligible. You can always use that option
+   to select a particular key. With no eligible key, the command stops before guest
+   setup and explains how to inspect/share the device. Discovery never binds a
+   device, elevates, or changes firewall policy. Dry-run does not inspect hardware.
+
+   `tux options yubikeys --output json` returns eligible `busIds` after checking
+   host prerequisites, without starting a session. The VS Code PoC uses this for
+   its native multi-key picker and provides **Forward YubiKey**, **Open Remote
+   Desktop with YubiKey**, and **Stop YubiKey Forwarding** actions.
 
 The worker creates a loopback-only reverse SSH forward of TCP 3240, imports only
 that bus ID, grants the guest owner access to its HID nodes, and requires a successful

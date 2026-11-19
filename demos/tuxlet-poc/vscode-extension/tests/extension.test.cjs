@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const Module = require("node:module");
 const path = require("node:path");
 const test = require("node:test");
@@ -108,7 +109,7 @@ function respond(args, world) {
     case "version":
       return { cli: "0.1.0", core: "0.1.0", protocol: "2", mode: "azure", capabilities: { ssh: true, rdp: true, standalone: true } };
     case "options":
-      return { admin: world.admin };
+      return sub === "yubikeys" ? { busIds: ["1-2"] } : { admin: world.admin };
     case "notices":
       if (sub === "list") {
         return { ...world.feed, notices: world.feed.notices.filter((notice) => world.dismissed.get(notice.id) !== notice.revision) };
@@ -164,7 +165,20 @@ function respond(args, world) {
         status: "ready"
       };
     case "rdp":
-      return { nextAction: "rdp", sshHost: `tuxlet-${nameOf(args[1])}`, localPort: 53200, address: "127.0.0.1:53200", status: "ready" };
+      return {
+        nextAction: "rdp", sshHost: `tuxlet-${nameOf(args[1])}`, localPort: 53200, address: "127.0.0.1:53200", status: "ready",
+        ...(args.includes("--yubikey") ? { yubikey: { id: "yubi-session", status: "ready" } } : {})
+      };
+    case "yubikey":
+      return { id: "yubi-session", resourceId: args[1], kind: "yubikey", status: "ready" };
+    case "connections":
+      if (sub === "list") return [
+        { id: "yubi-session", resourceId: environments[0].id, kind: "yubikey", status: "ready" },
+        { id: "other-vm-session", resourceId: environments[1].id, kind: "yubikey", status: "ready" },
+        { id: "ssh-session", resourceId: environments[0].id, kind: "ssh", status: "ready" }
+      ];
+      if (sub === "close") return { id: args[2], status: "closed" };
+      break;
     case "unprovision": {
       const context = contexts.find((value) => value.name === args[args.indexOf("--context") + 1]);
       const includeVms = args.includes("--include-vms");
@@ -384,13 +398,29 @@ function createVscode(state) {
 const originalLoad = Module._load;
 Module._load = function (request, ...rest) {
   if (request === "vscode") return current.vscode;
+  if (request === "os") return { ...require("node:os"), platform: () => current.platform };
+  if (request === "child_process") return {
+    ...originalLoad.call(this, request, ...rest),
+    spawn(file, args, options) {
+      const state = current;
+      const call = { file, args, options, unreferenced: false };
+      state.spawns.push(call);
+      const child = new EventEmitter();
+      child.unref = () => { call.unreferenced = true; };
+      setImmediate(() => state.spawnError ? child.emit("error", state.spawnError) : child.emit("spawn"));
+      return child;
+    }
+  };
   return originalLoad.call(this, request, ...rest);
 };
 
 /** Activates the compiled extension; `cli: false` keeps the real CLI client (for binary-discovery failures). */
-async function activateExtension({ config = {}, choices = [], cli = {} } = {}) {
+async function activateExtension({ config = {}, choices = [], cli = {}, platform = "win32", spawnError } = {}) {
   const state = {
     config,
+    platform,
+    spawnError,
+    spawns: [],
     commands: new Map(),
     providers: new Map(),
     webviewViews: [],
@@ -428,7 +458,7 @@ async function environmentItem(state, name = "tux-linux-main") {
 test("activation registers every contributed command and view with tuxletPoc ids", async () => {
   const state = await activateExtension();
   const contributed = packageJson.contributes.commands.map((command) => command.command);
-  assert.equal(contributed.length, 22);
+  assert.equal(contributed.length, 25);
   for (const id of contributed) {
     assert.ok(id.startsWith("tuxletPoc."), `${id} uses the tuxletPoc prefix`);
     assert.ok(state.commands.has(id), `${id} is registered`);
@@ -722,14 +752,181 @@ test("Connect with VS Code opens Remote-SSH in a new or the current window", asy
   assert.equal(state.cli.calls.filter((args) => args[0] === "connect").length, prepared);
 });
 
-test("Prepare Remote Desktop shows the CLI's loopback endpoint", async () => {
+test("Open Remote Desktop launches MSTSC without hiding its desktop window", async () => {
   const state = await activateExtension();
   const item = await environmentItem(state);
   await state.run("tuxletPoc.rdp", item);
   assert.ok(state.cli.called("rdp", item.environment.id, "--prepare"));
+  assert.deepEqual(state.spawns, [{
+    file: "mstsc.exe",
+    args: ["/v:127.0.0.1:53200"],
+    options: { detached: true, stdio: "ignore", windowsHide: false },
+    unreferenced: true
+  }]);
+  const shown = state.messages.at(-1);
+  assert.match(shown.text, /Remote Desktop opened.*127\.0\.0\.1:53200/u);
+  assert.notEqual(shown.options?.modal, true);
+});
+
+test("Remote Desktop on other platforms keeps the manual endpoint fallback", async () => {
+  const state = await activateExtension({ platform: "linux" });
+  await state.run("tuxletPoc.rdp", await environmentItem(state));
+  assert.equal(state.spawns.length, 0);
   const shown = state.messages.at(-1);
   assert.match(shown.text, /^RDP is ready at 127\.0\.0\.1:53200\./u);
   assert.equal(shown.options.modal, true);
+});
+
+test("Remote Desktop launch errors offer the prepared endpoint without claiming success", async () => {
+  const state = await activateExtension({ spawnError: new Error("spawn mstsc.exe ENOENT") });
+  await state.run("tuxletPoc.rdp", await environmentItem(state));
+  assert.equal(state.messages.at(-1).level, "error");
+  assert.match(state.messages.at(-1).text, /mstsc\.exe.*127\.0\.0\.1:53200/u);
+  assert.ok(!state.messages.some(({ text }) => /Remote Desktop opened/u.test(text)));
+});
+
+test("missing RDP endpoints and failed preparation never launch MSTSC", async () => {
+  for (const rdp of [
+    () => ({ status: "ready" }),
+    () => { throw new Error("RDP tunnel failed."); }
+  ]) {
+    const state = await activateExtension({ cli: { rdp } });
+    await state.run("tuxletPoc.rdp", await environmentItem(state));
+    assert.equal(state.spawns.length, 0);
+    assert.equal(state.messages.at(-1).level, "error");
+  }
+});
+
+test("YubiKey forwarding auto-selects one CLI-discovered key and reports its session", async () => {
+  const state = await activateExtension();
+  const item = await environmentItem(state);
+  await state.run("tuxletPoc.yubikey", item);
+  assert.ok(state.cli.called("options", "yubikeys"));
+  assert.ok(state.cli.called("yubikey", item.environment.id, "--bus-id", "1-2"));
+  assert.match(state.messages.at(-1).text, /YubiKey forwarding is ready/u);
+  assert.match(state.messages.at(-1).text, /yubi-session/u);
+  assert.deepEqual(state.progress.at(-1).reports, ["Working on yubikey"]);
+});
+
+test("RDP with YubiKey uses a native picker and passes the selected bus to the CLI", async () => {
+  const state = await activateExtension({
+    cli: { options: (args) => args[1] === "yubikeys" ? { busIds: ["1-2", "2-3"] } : { admin: true } }
+  });
+  const item = await environmentItem(state);
+  state.picks.push((items) => {
+    assert.deepEqual(items.map((item) => item.label), ["1-2", "2-3"]);
+    return items[1];
+  });
+  await state.run("tuxletPoc.rdpYubikey", item);
+  assert.ok(state.cli.called("rdp", item.environment.id, "--prepare", "--yubikey", "--bus-id", "2-3"));
+  assert.equal(state.spawns.at(-1).file, "mstsc.exe");
+  assert.deepEqual(state.spawns.at(-1).args, ["/v:127.0.0.1:53200"]);
+  assert.match(state.messages.at(-1).text, /Remote Desktop opened.*127\.0\.0\.1:53200/u);
+  assert.match(state.messages.at(-1).text, /yubi-session/u);
+});
+
+test("cancelling YubiKey selection never forwards or prepares RDP", async () => {
+  const state = await activateExtension({
+    cli: { options: (args) => args[1] === "yubikeys" ? { busIds: ["1-2", "2-3"] } : { admin: true } }
+  });
+  const item = await environmentItem(state);
+  for (const command of ["tuxletPoc.yubikey", "tuxletPoc.rdpYubikey"]) {
+    state.picks.push(undefined);
+    await state.run(command, item);
+  }
+  assert.ok(!state.cli.calls.some(([command]) => ["yubikey", "rdp"].includes(command)));
+  assert.equal(state.spawns.length, 0);
+});
+
+test("YubiKey discovery and forwarding failures never report a ready connection", async () => {
+  let state = await activateExtension({
+    cli: { options: (args) => {
+      if (args[1] === "yubikeys") throw new Error("No shared YubiKey found.");
+      return { admin: true };
+    } }
+  });
+  let item = await environmentItem(state);
+  await state.run("tuxletPoc.rdpYubikey", item);
+  assert.ok(!state.cli.calls.some(([command]) => command === "rdp"));
+  assert.equal(state.messages.at(-1).text, "Tuxlet PoC: No shared YubiKey found.");
+
+  for (const [command, cliCommand] of [["tuxletPoc.yubikey", "yubikey"], ["tuxletPoc.rdpYubikey", "rdp"]]) {
+    state = await activateExtension({ cli: { [cliCommand]: () => { throw new Error("Guest FIDO2 probe failed."); } } });
+    item = await environmentItem(state);
+    await state.run(command, item);
+    assert.equal(state.messages.at(-1).level, "error");
+    assert.match(state.messages.at(-1).text, /Guest FIDO2 probe failed/u);
+    assert.ok(!state.messages.some(({ text }) => /is ready/u.test(text)));
+    assert.equal(state.spawns.length, 0);
+  }
+});
+
+test("an empty YubiKey discovery result cannot start forwarding", async () => {
+  const state = await activateExtension({
+    cli: { options: (args) => args[1] === "yubikeys" ? { busIds: [] } : { admin: true } }
+  });
+  await state.run("tuxletPoc.yubikey", await environmentItem(state));
+  assert.equal(state.messages.at(-1).level, "error");
+  assert.match(state.messages.at(-1).text, /No supported, shared, unattached YubiKey/u);
+  assert.ok(!state.cli.calls.some(([command]) => command === "yubikey"));
+});
+
+test("stopping YubiKey forwarding closes only the selected VM's YubiKey session", async () => {
+  const state = await activateExtension();
+  const item = await environmentItem(state);
+  await state.run("tuxletPoc.stopYubikey", item);
+  assert.ok(state.cli.called("connections", "list"));
+  assert.deepEqual(
+    state.cli.calls.filter(([command, sub]) => command === "connections" && sub === "close"),
+    [["connections", "close", "yubi-session"]]
+  );
+  assert.match(state.messages.at(-1).text, /YubiKey forwarding stopped/u);
+});
+
+test("multiple YubiKey sessions require selection and cancellation closes nothing", async () => {
+  const state = await activateExtension({
+    cli: { connections: (args) => args[1] === "list" ? [
+      { id: "first", resourceId: environments[0].id.toUpperCase(), kind: "yubikey", status: "ready" },
+      { id: "second", resourceId: environments[0].id, kind: "yubikey", status: "ready" },
+      { id: "other-vm", resourceId: environments[1].id, kind: "yubikey", status: "ready" }
+    ] : {} }
+  });
+  const item = await environmentItem(state);
+  state.picks.push(undefined);
+  await state.run("tuxletPoc.stopYubikey", item);
+  assert.ok(!state.cli.calls.some(([command, sub]) => command === "connections" && sub === "close"));
+  state.picks.push((items) => {
+    assert.deepEqual(items.map((item) => item.label), ["first", "second"]);
+    return items[1];
+  });
+  await state.run("tuxletPoc.stopYubikey", item);
+  assert.ok(state.cli.called("connections", "close", "second"));
+});
+
+test("stopping when no YubiKey sessions exist does not close any other connection", async () => {
+  const state = await activateExtension({ cli: { connections: () => [] } });
+  await state.run("tuxletPoc.stopYubikey", await environmentItem(state));
+  assert.match(state.messages.at(-1).text, /No YubiKey forwarding sessions found/u);
+  assert.ok(!state.cli.calls.some(([command, sub]) => command === "connections" && sub === "close"));
+});
+
+test("YubiKey actions are available from the VM details page and context menu", async () => {
+  const state = await activateExtension();
+  const item = await environmentItem(state);
+  await state.run("tuxletPoc.show", item);
+  const panel = state.panels.at(-1);
+  for (const [action, command] of [
+    ["yubikey", "tuxletPoc.yubikey"],
+    ["rdp-yubikey", "tuxletPoc.rdpYubikey"],
+    ["stop-yubikey", "tuxletPoc.stopYubikey"]
+  ]) {
+    assert.ok(packageJson.contributes.menus["view/item/context"].some((item) => item.command === command));
+    assert.ok(panel.webview.html.includes(`data-action="${action}"`));
+    await panel.send({ action });
+  }
+  assert.ok(state.cli.called("yubikey", item.environment.id, "--bus-id", "1-2"));
+  assert.ok(state.cli.called("rdp", item.environment.id, "--prepare", "--yubikey", "--bus-id", "1-2"));
+  assert.ok(state.cli.called("connections", "close", "yubi-session"));
 });
 
 test("the doctor command shows the CLI report in a modal", async () => {

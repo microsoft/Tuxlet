@@ -323,6 +323,8 @@ pub enum MaintenanceCommand {
 pub enum OptionsCommand {
     /// Hint whether Azure would let you administer this deployment's subscription.
     Admin,
+    /// List supported, shared, unattached Windows YubiKey bus IDs after checking USB/IP prerequisites.
+    Yubikeys,
     /// Show the recipes, defaults, and policies that apply to `create`.
     Create {
         /// Context to inspect (the active context when omitted).
@@ -396,6 +398,12 @@ pub struct RdpArgs {
     /// Return the local endpoint instead of launching a Windows RDP client.
     #[arg(long)]
     pub prepare: bool,
+    /// Forward a YubiKey before preparing or launching Remote Desktop.
+    #[arg(short = 'y', long, conflicts_with = "setup")]
+    pub yubikey: bool,
+    /// Select a shared Windows YubiKey instead of automatic selection.
+    #[arg(long, requires = "yubikey")]
+    pub bus_id: Option<String>,
     #[command(flatten)]
     pub preview: Preview,
 }
@@ -404,7 +412,7 @@ pub struct RdpArgs {
 pub struct YubikeyArgs {
     #[command(flatten)]
     pub target: EnvironmentArg,
-    /// Explicit usbipd bus ID of the shared Windows YubiKey.
+    /// Select a shared Windows YubiKey; omitted auto-selects one or prompts if several are available.
     #[arg(long)]
     pub bus_id: Option<String>,
     /// Install guest dependencies only, including Microsoft Identity Broker 3.0.3.

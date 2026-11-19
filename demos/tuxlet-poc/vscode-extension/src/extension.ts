@@ -1,4 +1,6 @@
+import { spawn } from "child_process";
 import { randomBytes } from "crypto";
+import { platform } from "os";
 import * as vscode from "vscode";
 import { ServiceNotices, type NoticeMessage } from "./notices";
 import { environmentHtml, subscriptionHtml } from "./pages";
@@ -7,6 +9,7 @@ import {
   TuxError,
   locateTux,
   summarizeSubscription,
+  type ConnectionSession,
   type Context,
   type DoctorReport,
   type Environment,
@@ -108,7 +111,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     command("tuxletPoc.connectVsCode", (item?: EnvironmentItem) =>
       connectVsCode(item, operations)
     ),
-    command("tuxletPoc.rdp", (item?: EnvironmentItem) => prepareRdp(item)),
+    command("tuxletPoc.rdp", (item?: EnvironmentItem) => openRdp(item)),
+    command("tuxletPoc.rdpYubikey", (item?: EnvironmentItem) => openRdp(item, true)),
+    command("tuxletPoc.yubikey", (item?: EnvironmentItem) => forwardYubikey(item)),
+    command("tuxletPoc.stopYubikey", (item?: EnvironmentItem) => stopYubikey(item)),
     command("tuxletPoc.start", (item?: EnvironmentItem) => lifecycle("start", item, environments, operations)),
     command("tuxletPoc.stop", (item?: EnvironmentItem) => lifecycle("stop", item, environments, operations)),
     command("tuxletPoc.restart", (item?: EnvironmentItem) => lifecycle("restart", item, environments, operations)),
@@ -638,7 +644,16 @@ async function showEnvironment(
         await connectVsCode(item, operations);
         break;
       case "rdp":
-        await prepareRdp(item);
+        await openRdp(item);
+        break;
+      case "rdp-yubikey":
+        await openRdp(item, true);
+        break;
+      case "yubikey":
+        await forwardYubikey(item);
+        break;
+      case "stop-yubikey":
+        await stopYubikey(item);
         break;
       case "start":
       case "stop":
@@ -706,14 +721,90 @@ function prepareConnection(environment: Environment): Thenable<PreparedConnectio
   );
 }
 
-async function prepareRdp(item?: EnvironmentItem): Promise<void> {
+async function selectYubikey(): Promise<string | undefined> {
+  const { busIds } = await cli.run<{ busIds: string[] }>(["options", "yubikeys"]);
+  if (busIds.length === 0) throw new Error("No supported, shared, unattached YubiKey found.");
+  if (busIds.length === 1) return busIds[0];
+  const selected = await vscode.window.showQuickPick(
+    busIds.map((busId) => ({ label: busId, description: "Shared YubiKey", busId })),
+    { title: "Select a YubiKey to forward", placeHolder: "Choose the USB bus ID shown by usbipd list" }
+  );
+  return selected?.busId;
+}
+
+async function forwardYubikey(item?: EnvironmentItem): Promise<void> {
   const environment = await requireEnvironment(item);
-  const prepared = await showProgress(`preparing Remote Desktop to ${environment.name}`, (onProgress) =>
-    cli.run<PreparedConnection>(["rdp", environment.id, "--prepare"], { onProgress })
+  const busId = await selectYubikey();
+  if (!busId) return;
+  const session = await showProgress(`forwarding a YubiKey to ${environment.name}`, (onProgress) =>
+    cli.run<ConnectionSession>(["yubikey", environment.id, "--bus-id", busId], { onProgress })
   );
   await vscode.window.showInformationMessage(
-    `RDP is ready at ${prepared.address}. Open your Remote Desktop client and sign in with the guest user/password.`,
-    { modal: true, detail: "For first-time guest setup, run `tux rdp VM --setup`, then `tux ssh VM -- sudo passwd GUEST_USER` (default user: tuxlet)." }
+    `YubiKey forwarding is ready for ${environment.name} (USB bus ${busId}, session ${session.id}). Use Stop YubiKey Forwarding for this VM when finished.`
+  );
+}
+
+async function stopYubikey(item?: EnvironmentItem): Promise<void> {
+  const environment = await requireEnvironment(item);
+  const sessions = (await cli.run<ConnectionSession[]>(["connections", "list"])).filter(
+    (session) => session.kind === "yubikey" && session.resourceId.toLowerCase() === environment.id.toLowerCase()
+  );
+  if (sessions.length === 0) {
+    await vscode.window.showInformationMessage(`No YubiKey forwarding sessions found for ${environment.name}.`);
+    return;
+  }
+  const selected = sessions.length === 1 ? sessions[0] : (await vscode.window.showQuickPick(
+    sessions.map((session) => ({ label: session.id, description: session.status, session })),
+    { title: `Stop YubiKey forwarding to ${environment.name}`, placeHolder: "Choose the forwarding session to close" }
+  ))?.session;
+  if (!selected) return;
+  await showProgress(`stopping YubiKey forwarding to ${environment.name}`, (onProgress) =>
+    cli.run(["connections", "close", selected.id], { onProgress })
+  );
+  await vscode.window.showInformationMessage(`YubiKey forwarding stopped for ${environment.name} (session ${selected.id}).`);
+}
+
+async function openRdp(item?: EnvironmentItem, withYubikey = false): Promise<void> {
+  const environment = await requireEnvironment(item);
+  const args = ["rdp", environment.id, "--prepare"];
+  if (withYubikey) {
+    const busId = await selectYubikey();
+    if (!busId) return;
+    args.push("--yubikey", "--bus-id", busId);
+  }
+  const prepared = await showProgress(`preparing Remote Desktop to ${environment.name}`, (onProgress) =>
+    cli.run<PreparedConnection>(args, { onProgress })
+  );
+  const address = prepared.address;
+  if (!address) throw new Error("CLI returned no RDP address.");
+  const forwarding = prepared.yubikey
+    ? `YubiKey forwarding session: ${prepared.yubikey.id}. Use Stop YubiKey Forwarding for this VM when finished.`
+    : "";
+  if (platform() === "win32") {
+    log.info(`Launching mstsc.exe for ${address}.`);
+    await new Promise<void>((resolve, reject) => {
+      // windowsHide also hides MSTSC's connected desktop, not just console windows.
+      const client = spawn("mstsc.exe", [`/v:${address}`], { detached: true, stdio: "ignore", windowsHide: false });
+      client.once("error", (error) => reject(new Error(
+        `Could not launch mstsc.exe: ${error.message}. RDP is ready at ${address}; open your Remote Desktop client manually.`
+      )));
+      client.once("spawn", () => {
+        client.unref();
+        resolve();
+      });
+    });
+    await vscode.window.showInformationMessage(
+      `Remote Desktop opened for ${environment.name} at ${address}.${forwarding ? ` ${forwarding}` : ""}`
+    );
+    return;
+  }
+  await vscode.window.showInformationMessage(
+    `RDP is ready at ${address}. Open your Remote Desktop client and sign in with the guest user/password.`,
+    {
+      modal: true,
+      detail: "For first-time guest setup, run `tux rdp VM --setup`, then `tux ssh VM -- sudo passwd GUEST_USER` (default user: tuxlet)." +
+        (forwarding ? `\n${forwarding}` : "")
+    }
   );
 }
 

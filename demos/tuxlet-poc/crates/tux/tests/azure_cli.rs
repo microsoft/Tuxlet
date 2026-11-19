@@ -476,6 +476,103 @@ fn yubikey_setup_preview_includes_broker_without_enrollment_or_installation() {
 }
 
 #[test]
+fn yubikey_forwarding_preview_never_discovers_or_attaches_host_hardware() {
+    for (options, expected) in [
+        (vec![], "Auto-select one eligible Windows YubiKey"),
+        (
+            vec!["--bus-id", "1-2"],
+            "Forward only the explicitly selected Windows YubiKey",
+        ),
+    ] {
+        let mut calls = identity();
+        calls.push(call(&["vm", "show"], vm()));
+        calls.extend(identity());
+        let f = Fixture::new(calls);
+        f.command()
+            .args(["yubikey", vm()["id"].as_str().unwrap(), "--dry-run"])
+            .args(options)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(expected));
+        assert!(!f.root().exists());
+        f.assert_consumed();
+    }
+}
+
+#[test]
+fn rdp_yubikey_preview_supports_both_flags_and_explicit_selection_without_hardware() {
+    for (options, expected) in [
+        (
+            vec!["--yubikey"],
+            "Auto-select one eligible Windows YubiKey",
+        ),
+        (vec!["-y"], "Auto-select one eligible Windows YubiKey"),
+        (
+            vec!["-y", "--bus-id", "1-2", "--prepare"],
+            "Forward only the explicitly selected Windows YubiKey",
+        ),
+    ] {
+        let mut calls = identity();
+        calls.push(call(&["vm", "show"], vm()));
+        calls.extend(identity());
+        let f = Fixture::new(calls);
+        f.command()
+            .args(["rdp", vm()["id"].as_str().unwrap(), "--dry-run"])
+            .args(options)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(expected))
+            .stdout(predicate::str::contains("3.0.3-noble"))
+            .stdout(predicate::str::contains("RDP"));
+        assert!(!f.root().exists());
+        f.assert_consumed();
+    }
+}
+
+#[test]
+fn rdp_yubikey_failure_does_not_prepare_rdp_or_enroll_guest_keys() {
+    let mut calls = identity();
+    calls.push(call(&["vm", "show"], vm()));
+    let f = Fixture::new(calls);
+    f.command()
+        .args([
+            "rdp",
+            vm()["id"].as_str().unwrap(),
+            "-y",
+            "--bus-id",
+            "invalid",
+            "--prepare",
+        ])
+        .assert()
+        .failure()
+        .stdout(predicate::str::is_empty())
+        .stderr(predicate::str::contains(if cfg!(windows) {
+            "USB bus ID must look like"
+        } else {
+            "Windows to Linux only"
+        }));
+    assert!(!f.root().exists());
+    f.assert_consumed();
+}
+
+#[test]
+fn rdp_yubikey_preview_rejects_another_users_vm() {
+    let mut target = vm();
+    target["tags"]["TuxletOwner"] = json!("another-user");
+    let mut calls = identity();
+    calls.push(call(&["vm", "show"], target));
+    calls.extend(identity());
+    let f = Fixture::new(calls);
+    f.command()
+        .args(["rdp", vm()["id"].as_str().unwrap(), "-y", "--dry-run"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("owning Tuxlet user"));
+    assert!(!f.root().exists());
+    f.assert_consumed();
+}
+
+#[test]
 fn another_users_vm_never_gets_guest_key_enrollment() {
     let mut target = vm();
     target["tags"]["TuxletOwner"] = json!("another-user");

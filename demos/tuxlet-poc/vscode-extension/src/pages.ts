@@ -209,7 +209,19 @@ export function environmentHtml(environment: Environment, cspSource: string, non
           <span class="action-arrow" aria-hidden="true">&gt;</span>
         </button>
         <button type="button" class="action-item" data-action="rdp">
-          <span class="action-copy"><span class="action-title">Prepare Remote Desktop</span><span class="action-description">Get an RDP endpoint through the owner-authenticated Bastion/SSH session.</span></span>
+          <span class="action-copy"><span class="action-title">Open Remote Desktop</span><span class="action-description">Launch Remote Desktop on Windows, or get its prepared endpoint on other platforms.</span></span>
+          <span class="action-arrow" aria-hidden="true">&gt;</span>
+        </button>
+        <button type="button" class="action-item" data-action="rdp-yubikey">
+          <span class="action-copy"><span class="action-title">Open Remote Desktop with YubiKey</span><span class="action-description">Forward a shared YubiKey, then open the Windows RDP client.</span></span>
+          <span class="action-arrow" aria-hidden="true">&gt;</span>
+        </button>
+        <button type="button" class="action-item" data-action="yubikey">
+          <span class="action-copy"><span class="action-title">Forward YubiKey</span><span class="action-description">Select a shared Windows YubiKey and install guest prerequisites automatically.</span></span>
+          <span class="action-arrow" aria-hidden="true">&gt;</span>
+        </button>
+        <button type="button" class="action-item" data-action="stop-yubikey">
+          <span class="action-copy"><span class="action-title">Stop YubiKey Forwarding</span><span class="action-description">Close a YubiKey session for this VM without closing SSH or Remote Desktop sessions.</span></span>
           <span class="action-arrow" aria-hidden="true">&gt;</span>
         </button>
         <button type="button" class="action-item" data-action="portal">

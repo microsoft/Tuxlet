@@ -381,6 +381,10 @@ fn dispatch(runtime: &Live, cli: &Cli, command: &Command, term: &mut Terminal) -
             json!({"admin":runtime.administrator()?,"standalone":runtime.config.standalone,
                 "message":"Hint only: Azure RBAC authorizes each administrative operation when it runs."}),
         ),
+        Command::Options(OptionsCommand::Yubikeys) => (
+            View::Details,
+            json!({"busIds":sessions::windows_yubikey_buses(None)?}),
+        ),
         Command::Options(OptionsCommand::Create { context }) => {
             let context = runtime.context(context.as_deref())?;
             (
@@ -704,7 +708,17 @@ fn dispatch(runtime: &Live, cli: &Cli, command: &Command, term: &mut Terminal) -
         Command::Rdp(args) => {
             let vm = runtime.vm(&args.target.environment, None)?;
             if args.preview.dry_run {
-                (View::Outcome, connection_preview(runtime, &vm, "rdp")?)
+                let preview = if args.yubikey {
+                    let mut preview = yubikey_preview(runtime, &vm, args.bus_id.as_deref(), false)?;
+                    preview["command"] = json!("rdp");
+                    preview["consequences"].as_array_mut().unwrap().push(json!(
+                        "Prepare RDP through SSH/Bastion after YubiKey forwarding is ready"
+                    ));
+                    preview
+                } else {
+                    connection_preview(runtime, &vm, "rdp")?
+                };
+                (View::Outcome, preview)
             } else if args.setup {
                 let session = prepare(runtime, term, &vm, "ssh", None)?;
                 let _lock = exclusive(
@@ -723,52 +737,46 @@ fn dispatch(runtime: &Live, cli: &Cli, command: &Command, term: &mut Terminal) -
                 })?;
                 (View::Outcome, result)
             } else {
+                let yubikey = if args.yubikey {
+                    Some(prepare_yubikey(
+                        runtime,
+                        term,
+                        &vm,
+                        args.bus_id.as_deref(),
+                        false,
+                    )?)
+                } else {
+                    None
+                };
                 let session = prepare(runtime, term, &vm, "rdp", None)?;
                 if cfg!(windows) && !args.prepare && !cli.global.non_interactive {
                     Process::new("mstsc.exe")
                         .arg(format!("/v:127.0.0.1:{}", session.forwarded_port.unwrap()))
                         .spawn()?;
                 }
-                (View::Details, session.public())
+                let mut result = session.public();
+                if let Some(yubikey) = yubikey {
+                    result["yubikey"] = yubikey;
+                }
+                (View::Details, result)
             }
         }
         Command::Yubikey(args) => {
             let vm = runtime.vm(&args.target.environment, None)?;
             if args.preview.dry_run {
-                let mut preview = connection_preview(runtime, &vm, "yubikey")?;
-                preview["consequences"] = json!([
-                    string(&vm, "id")?,
-                    "Install Ubuntu USB/IP/FIDO2/ACL and matching kernel tools/modules over owner SSH",
-                    "Configure Microsoft's signed Ubuntu repository and install microsoft-identity-broker=3.0.3-noble",
-                    if args.setup {
-                        "Setup only: no USB attachment"
-                    } else {
-                        "Forward only the explicitly selected Windows YubiKey"
-                    }
-                ]);
-                (View::Outcome, preview)
+                (
+                    View::Outcome,
+                    yubikey_preview(runtime, &vm, args.bus_id.as_deref(), args.setup)?,
+                )
             } else {
-                if !args.setup {
-                    let bus = args.bus_id.as_deref().context(
-                        "Choose a shared YubiKey with --bus-id, or use --setup for guest installation only.",
-                    )?;
-                    sessions::validate_windows_yubikey(bus)?;
-                }
-                let ssh = prepare(runtime, term, &vm, "ssh", None)?;
-                let _lock = exclusive(
-                    runtime,
-                    &format!("setup:{}", string(&vm, "id")?),
-                    &format!("guest setup on {}", vm_label(&vm)),
-                )?;
-                let setup = runtime.tracked("yubikey-setup", Some(string(&vm, "id")?), json!({"brokerVersion":"3.0.3-noble"}), || {
-                    sessions::ssh_script(&ssh, include_str!("../../../scripts/yubikey-setup.sh"))?;
-                    Ok(outcome("yubikey setup", false, "Guest dependencies installed; no hardware or application sign-in has been verified.", json!([])))
-                })?;
-                if args.setup {
-                    return print(term, View::Outcome, setup);
-                }
-                let session = { prepare(runtime, term, &vm, "yubikey", args.bus_id.as_deref())? };
-                (View::Details, session.public())
+                (
+                    if args.setup {
+                        View::Outcome
+                    } else {
+                        View::Details
+                    },
+                    prepare_yubikey(runtime, term, &vm, args.bus_id.as_deref(), args.setup)?,
+                )
             }
         }
         Command::Connections(ConnectionsCommand::List { all }) => {
@@ -953,6 +961,62 @@ fn connection_preview(runtime: &Live, vm: &Value, command: &str) -> Result<Value
         "Enroll a local public key through owner-authorized Azure Run Command, pin the guest host key, and open Bastion/SSH. No keys, files, guest changes or tunnels were created.",
         json!([string(vm, "id")?]),
     ))
+}
+
+fn yubikey_preview(
+    runtime: &Live,
+    vm: &Value,
+    bus_id: Option<&str>,
+    setup_only: bool,
+) -> Result<Value> {
+    let mut preview = connection_preview(runtime, vm, "yubikey")?;
+    preview["consequences"] = json!([
+        string(vm, "id")?,
+        "Install Ubuntu USB/IP/FIDO2/ACL and matching kernel tools/modules over owner SSH",
+        "Configure Microsoft's signed Ubuntu repository and install microsoft-identity-broker=3.0.3-noble",
+        if setup_only {
+            "Setup only: no USB attachment"
+        } else if bus_id.is_some() {
+            "Forward only the explicitly selected Windows YubiKey"
+        } else {
+            "Auto-select one eligible Windows YubiKey, or prompt when multiple keys are available"
+        }
+    ]);
+    Ok(preview)
+}
+
+fn prepare_yubikey(
+    runtime: &Live,
+    term: &mut Terminal,
+    vm: &Value,
+    bus_id: Option<&str>,
+    setup_only: bool,
+) -> Result<Value> {
+    let bus = if setup_only {
+        None
+    } else {
+        let buses = sessions::windows_yubikey_buses(bus_id)?;
+        Some(crate::interact::select_yubikey(
+            &buses,
+            term.can_prompt() && term.format.is_human(),
+            std::io::stdin().lock(),
+            &mut term.err,
+        )?)
+    };
+    let ssh = prepare(runtime, term, vm, "ssh", None)?;
+    let _lock = exclusive(
+        runtime,
+        &format!("setup:{}", string(vm, "id")?),
+        &format!("guest setup on {}", vm_label(vm)),
+    )?;
+    let setup = runtime.tracked("yubikey-setup", Some(string(vm, "id")?), json!({"brokerVersion":"3.0.3-noble"}), || {
+        sessions::ssh_script(&ssh, include_str!("../../../scripts/yubikey-setup.sh"))?;
+        Ok(outcome("yubikey setup", false, "Guest dependencies installed; no hardware or application sign-in has been verified.", json!([])))
+    })?;
+    if setup_only {
+        return Ok(setup);
+    }
+    Ok(prepare(runtime, term, vm, "yubikey", bus.as_deref())?.public())
 }
 
 fn confirm(term: &mut Terminal, yes: bool, message: &str, consequences: &Value) -> Result<()> {

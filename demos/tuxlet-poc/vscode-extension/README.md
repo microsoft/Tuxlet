@@ -46,9 +46,27 @@ but Azure permissions and owner-only connections remain unchanged.
 
 Create or refresh an environment, inspect its details, then use **Open SSH Terminal**
 or **Connect with VS Code**. These open native OpenSSH and Remote-SSH sessions
-through the CLI-prepared SSH configuration. **Prepare Remote Desktop**
-returns the real loopback endpoint after the CLI's explicit desktop setup/password
-steps have been completed.
+through the CLI-prepared SSH configuration. **Open Remote Desktop** prepares the
+real loopback endpoint and launches Windows Remote Desktop (`mstsc.exe`). Other
+platforms display the endpoint for a manually opened RDP client. Complete the CLI's
+explicit desktop setup/password steps first.
+
+On Windows, use **Forward YubiKey** or **Open Remote Desktop with YubiKey**
+from a VM's context menu, details page, or the Command Palette. The CLI's
+`options yubikeys` discovers supported, shared, unattached keys and checks USB/IP
+prerequisites. One key is selected automatically; multiple keys open a native VS
+Code picker, and cancelling starts nothing. Rebuild the parent CLI to include
+this discovery command.
+
+Forwarding keeps the CLI's owner, firewall, and sharing checks and automatically
+installs the Linux guest prerequisites. Install usbipd-win 5+ and explicitly share
+the intended key first; follow the [YubiKey prerequisites](../README.md#windows-yubikey-to-linux)
+for the required Windows Firewall settings. **Stop YubiKey Forwarding** closes
+only a YubiKey session for the selected VM, leaving SSH/RDP sessions alone. If
+there are multiple forwarding sessions, select the session ID shown at startup.
+The combined action launches Remote Desktop only after YubiKey forwarding is
+ready. MSTSC runs independently of the extension host, and launch errors display
+the prepared endpoint for manual connection.
 
 Lifecycle buttons call the CLI with exact resource IDs. Recent Operations refreshes
 pending operation details; reconciliation never blindly repeats a deployment.
@@ -57,7 +75,7 @@ UI hint, and Azure authorizes each operation at execution. Delete/unprovision re
 preview and confirmation.
 
 Long-running actions (create, start/stop/restart, delete, connect, Remote Desktop,
-doctor, resume, context switch, and unprovision) show a bottom-right progress
+YubiKey forwarding, doctor, resume, context switch, and unprovision) show a bottom-right progress
 notification with the CLI's current step, such as opening the Bastion tunnel. Every
 CLI call, its steps and guest output, and its outcome and duration go to the
 **Tuxlet PoC** log in the Output panel. Open it with **Tuxlet PoC: Show Logs**, a

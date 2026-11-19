@@ -899,11 +899,53 @@ fn remove_includes(path: &Path, includes: &[String]) -> Result<()> {
     Ok(())
 }
 
-pub fn validate_windows_yubikey(bus: &str) -> Result<()> {
+fn yubikey_buses(state: &Value, requested: Option<&str>) -> Result<Vec<String>> {
+    let devices = state["Devices"]
+        .as_array()
+        .context("Unsupported usbipd state format")?;
+    let devices: Vec<_> = match requested {
+        Some(bus) => vec![
+            devices
+                .iter()
+                .find(|device| device["BusId"] == bus)
+                .context("Selected USB device not found")?,
+        ],
+        None => devices.iter().collect(),
+    };
+    let mut buses = Vec::new();
+    for device in devices {
+        let instance = device["InstanceId"]
+            .as_str()
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        let fido = [
+            "0113", "0114", "0115", "0116", "0120", "0402", "0403", "0406", "0407", "0410",
+        ]
+        .iter()
+        .any(|pid| instance.starts_with(&format!("USB\\VID_1050&PID_{pid}")));
+        if !fido || device["PersistedGuid"].is_null() || !device["ClientIPAddress"].is_null() {
+            continue;
+        }
+        if let Some(bus) = device["BusId"].as_str() {
+            validate_bus_id(bus)?;
+            buses.push(bus.to_owned());
+        }
+    }
+    if buses.is_empty() {
+        bail!(
+            "No supported, shared, unattached YubiKey found. Run `usbipd list` and explicitly share the intended Yubico device with `usbipd bind --busid BUS_ID`."
+        );
+    }
+    Ok(buses)
+}
+
+pub fn windows_yubikey_buses(requested: Option<&str>) -> Result<Vec<String>> {
     if !cfg!(windows) {
         bail!("This PoC supports YubiKey forwarding from Windows to Linux only.");
     }
-    validate_bus_id(bus)?;
+    if let Some(bus) = requested {
+        validate_bus_id(bus)?;
+    }
     let version = Command::new("usbipd.exe")
         .arg("--version")
         .output()
@@ -927,38 +969,66 @@ pub fn validate_windows_yubikey(bus: &str) -> Result<()> {
         bail!("usbipd state failed.");
     }
     let state: Value = serde_json::from_slice(&output.stdout)?;
-    let device = state["Devices"]
-        .as_array()
-        .context("Unsupported usbipd state format")?
-        .iter()
-        .find(|d| d["BusId"] == bus)
-        .context("Selected USB device not found")?;
-    let instance = device["InstanceId"]
-        .as_str()
-        .unwrap_or("")
-        .to_ascii_uppercase();
-    let fido = [
-        "0113", "0114", "0115", "0116", "0120", "0402", "0403", "0406", "0407", "0410",
-    ]
-    .iter()
-    .any(|pid| instance.starts_with(&format!("USB\\VID_1050&PID_{pid}")));
-    if !fido || device["PersistedGuid"].is_null() || !device["ClientIPAddress"].is_null() {
-        bail!(
-            "Select an unattached, explicitly shared Yubico device; run usbipd list/bind as described in the README."
-        );
-    }
+    let buses = yubikey_buses(&state, requested)?;
     let status = Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command",
         "$ErrorActionPreference='Stop'; $p=@(Get-NetFirewallProfile -PolicyStore ActiveStore); if ($p.Count -eq 0 -or @($p | Where-Object { $_.Enabled -ne 'True' -or $_.DefaultInboundAction -eq 'Allow' }).Count -gt 0) { throw 'Require Windows Firewall inbound blocking' }; if (@(Get-NetFirewallRule -PolicyStore ActiveStore | Where-Object { $_.DisplayName -eq 'usbipd' -and $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' }).Count -gt 0) { throw 'Disable the usbipd inbound LAN allowance before forwarding' }"])
         .status()?;
     if !status.success() {
         bail!("USB/IP firewall prerequisites failed; no forwarding started.");
     }
-    Ok(())
+    Ok(buses)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn yubikey_device(bus: &str) -> Value {
+        json!({
+            "BusId": bus,
+            "InstanceId": "USB\\VID_1050&PID_0407\\test",
+            "PersistedGuid": "shared-device",
+            "ClientIPAddress": null
+        })
+    }
+
+    #[test]
+    fn yubikey_discovery_filters_unsupported_unshared_and_attached_devices() {
+        let mut unsupported = yubikey_device("1-2");
+        unsupported["InstanceId"] = json!("USB\\VID_1234&PID_0407\\test");
+        let mut unshared = yubikey_device("1-3");
+        unshared["PersistedGuid"] = Value::Null;
+        let mut attached = yubikey_device("1-4");
+        attached["ClientIPAddress"] = json!("127.0.0.1");
+        let mut disconnected = yubikey_device("1-5");
+        disconnected["BusId"] = Value::Null;
+        let state = json!({"Devices": [
+            yubikey_device("1-1"), unsupported, unshared, attached, disconnected
+        ]});
+        assert_eq!(yubikey_buses(&state, None).unwrap(), vec!["1-1"]);
+        for bus in ["1-2", "1-3", "1-4", "1-5", "1-6"] {
+            assert!(yubikey_buses(&state, Some(bus)).is_err());
+        }
+    }
+
+    #[test]
+    fn yubikey_discovery_preserves_explicit_selection_among_multiple_keys() {
+        let state = json!({"Devices": [yubikey_device("1-1"), yubikey_device("2-3")]});
+        assert_eq!(yubikey_buses(&state, None).unwrap(), vec!["1-1", "2-3"]);
+        assert_eq!(yubikey_buses(&state, Some("2-3")).unwrap(), vec!["2-3"]);
+    }
+
+    #[test]
+    fn yubikey_discovery_rejects_empty_malformed_or_unsafe_state() {
+        assert!(
+            yubikey_buses(&json!({"Devices": []}), None)
+                .unwrap_err()
+                .to_string()
+                .contains("usbipd list")
+        );
+        assert!(yubikey_buses(&json!({}), None).is_err());
+        assert!(yubikey_buses(&json!({"Devices": [yubikey_device("1-1; whoami")]}), None).is_err());
+    }
+
     fn test_session(control_port: u16) -> Session {
         Session { id:"local-test".into(),resource_id:"/subscriptions/test/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm".into(),
             kind:"ssh".into(),ssh_host:"test".into(),config_file:PathBuf::new(),local_port:1,forwarded_port:None,control_port,

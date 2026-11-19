@@ -19,6 +19,46 @@ pub fn confirm(term: &mut Terminal, question: &str) -> io::Result<bool> {
     ))
 }
 
+pub fn select_yubikey(
+    buses: &[String],
+    can_prompt: bool,
+    mut input: impl BufRead,
+    mut output: impl Write,
+) -> anyhow::Result<String> {
+    match buses {
+        [] => anyhow::bail!("No eligible YubiKey found; run `usbipd list`."),
+        [bus] => return Ok(bus.clone()),
+        _ => {}
+    }
+    if !can_prompt {
+        anyhow::bail!(
+            "Multiple eligible YubiKeys found ({}). Select one with --bus-id BUS_ID.",
+            buses.join(", ")
+        );
+    }
+    writeln!(output, "Select a YubiKey to forward:")?;
+    for (index, bus) in buses.iter().enumerate() {
+        writeln!(output, "  {}. {bus}", index + 1)?;
+    }
+    write!(output, "Device number (Enter to cancel): ")?;
+    output.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    if answer.trim().is_empty() {
+        anyhow::bail!("Cancelled. No YubiKey forwarding started.");
+    }
+    answer
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .and_then(|index| index.checked_sub(1))
+        .and_then(|index| buses.get(index))
+        .cloned()
+        .ok_or_else(|| {
+            anyhow::anyhow!("Invalid selection; choose a listed number or use --bus-id.")
+        })
+}
+
 /// Step-by-step progress on stderr for slow live work. Scripts and JSON callers see nothing unless
 /// they ask for `--progress-events`.
 pub enum Steps {
@@ -87,7 +127,7 @@ impl Drop for Steps {
 mod tests {
     use clap::Parser;
 
-    use super::Steps;
+    use super::{Steps, select_yubikey};
     use crate::{cli::Cli, terminal::Terminal};
 
     fn steps(args: &[&str]) -> Steps {
@@ -120,5 +160,62 @@ mod tests {
             ]),
             Steps::Events
         ));
+    }
+
+    #[test]
+    fn single_yubikey_is_selected_without_prompting() {
+        let mut output = Vec::new();
+        let bus = select_yubikey(
+            &["1-2".into()],
+            false,
+            std::io::Cursor::new(b""),
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(bus, "1-2");
+        assert!(output.is_empty());
+    }
+
+    #[test]
+    fn multiple_yubikeys_prompt_and_return_the_selected_bus() {
+        let mut output = Vec::new();
+        let bus = select_yubikey(
+            &["1-2".into(), "2-3".into()],
+            true,
+            std::io::Cursor::new(b"2\n"),
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(bus, "2-3");
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("1. 1-2"));
+        assert!(text.contains("2. 2-3"));
+    }
+
+    #[test]
+    fn multiple_yubikeys_without_a_terminal_require_an_explicit_bus() {
+        let mut output = Vec::new();
+        let error = select_yubikey(
+            &["1-2".into(), "2-3".into()],
+            false,
+            std::io::Cursor::new(b"2\n"),
+            &mut output,
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("--bus-id"));
+        assert!(message.contains("1-2") && message.contains("2-3"));
+        assert!(output.is_empty());
+    }
+
+    #[test]
+    fn yubikey_picker_rejects_empty_cancelled_or_invalid_selection() {
+        let keys = ["1-2".into(), "2-3".into()];
+        for input in ["", "\n", "0\n", "3\n", "no\n"] {
+            assert!(
+                select_yubikey(&keys, true, std::io::Cursor::new(input), &mut Vec::new()).is_err()
+            );
+        }
+        assert!(select_yubikey(&[], true, std::io::Cursor::new(b""), &mut Vec::new()).is_err());
     }
 }

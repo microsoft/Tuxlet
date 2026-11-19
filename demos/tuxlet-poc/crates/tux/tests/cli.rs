@@ -120,6 +120,21 @@ fn usage_errors_exit_2() {
 }
 
 #[test]
+fn rdp_yubikey_options_require_forwarding_and_preserve_setup_only() {
+    let temp = TempDir::new().unwrap();
+    tux(&temp)
+        .args(["rdp", "vm", "--bus-id", "1-2"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--yubikey"));
+    tux(&temp)
+        .args(["rdp", "vm", "--setup", "-y"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("cannot be used with"));
+}
+
+#[test]
 fn the_removed_offline_mock_options_are_rejected() {
     let temp = TempDir::new().unwrap();
     for args in [["--backend", "mock"], ["--scenario", "outage"]] {
