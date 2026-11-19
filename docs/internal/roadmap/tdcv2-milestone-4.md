@@ -2,12 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | Draft for review |
 | **Owner** | M4 owner (engineering lead) |
-| **Last updated** | 2026-11-10 |
+| **Last updated** | 2026-11-18 |
 | **Related** | [Roadmap](tdcv2-roadmap.md) · [Milestone 3](tdcv2-milestone-3.md) |
 
-**Labels.** **Agreed** = agreed in the 2026-11-10 engineering sync. **Proposed** = recommended here; approval pending. **Open** = not yet decided.
+**Labels.** **Agreed** = agreed direction. **Proposed** = recommended here. **Open** = not yet decided.
 
 ---
 
@@ -17,19 +16,11 @@
 
 **Why it matters.** Compute cost, quota and policy move to the teams that use them, relieving TDC's shared capacity. TDC keeps a bounded hosted tier.
 
-**Timing.** Set at M1 exit; starts once M3 migration groups are stable.
+**Timing.** Not scheduled yet; target date to be set after M1. BYOS work can start when both conditions are met: there is confidence that migration and decommissioning of the previous solution can be completed, and an engineer is available who is not needed for that work. Migration and decommissioning remain the priority. Completing M3 is not required before BYOS work starts.
 
-**Before / after.** Follows M3 (migrate existing VMs and retire v1). Last milestone in this roadmap.
+**Before / after.** M4 follows M3 in the delivery order. BYOS work may overlap M3 under the start conditions above. Last milestone in this roadmap.
 
-## 2. What "done" looks like
-
-1. A subscription administrator onboards a subscription, and developers create v2 VMs in it.
-2. Administrator-set VM sizes, policies and budgets are enforced when VMs are created, resized or renewed.
-3. A security incident on a VM is routed to the engineer responsible at that time, with escalation.
-4. A team moves from a TDC-owned subscription to its own, with consent, its data kept, and one manager per VM throughout.
-5. TDC-owned subscriptions hold only eligible users or recorded exceptions.
-
-## 3. Scope
+## 2. Scope
 
 | In scope | Out of scope |
 |---|---|
@@ -40,29 +31,112 @@
 | Long-term TDC-hosted tier (Proposed) | |
 | Team-by-team moves | |
 
-## 4. Entry checklist
+## 3. Entry checklist
 
 | Item | Status |
 |---|---|
-| M3 migration groups stable, or an approved decision to start earlier | Open |
+| Confidence that migration and decommissioning of the previous solution can be completed | Open |
+| An engineer is available who is not needed for migration and decommissioning | Open |
 | Requirement authors confirm which requirements block BYOS | Proposed, pending confirmation |
 | Permission and resource layout for customer subscriptions agreed | Open |
 | At least one customer subscription and administrator committed | Open |
 
-Design work for governance, incident routing and the hosted tier can start earlier.
+The same start conditions apply to design work for governance, incident routing and the hosted tier.
 
-## 5. Epics
+## 4. Approach, sequence and gates
 
-| Epic | Outcome | Done when | Main dependencies |
-|---|---|---|---|
-| **Customer subscription onboarding** | v2 works in subscriptions TDC does not own | An administrator onboards a subscription with scoped permissions; preflight names blockers such as quota or policy | Customer-subscription layout |
-| **Size, policy and budget controls** (Proposed placement) | Administrators set and enforce their own rules | Allowed sizes, storage, policy and budgets enforced on create, resize and renew; changes audited | Onboarding; VM borrowing rules |
-| **Ownership and incident routing** (Proposed placement) | Every VM has a responsible engineer and team | Ownership resolved at incident time; incidents routed with escalation; unowned VMs escalated | Onboarding; security signal source |
-| **BYOS qualification and release** | BYOS is ready for teams | Security and privacy reviews passed in a customer subscription run by someone outside TDC; release decision recorded | The three epics above |
-| **Long-term TDC-hosted tier** (Proposed) | A clear rule for who stays in TDC-owned subscriptions | Eligibility defined and enforced; exceptions recorded | Capacity decision |
-| **Team-by-team moves** | Teams that want BYOS are moved | Every team has a recorded target; moving teams consent; data kept; one manager per VM | BYOS released; M3 migration tooling |
+| Gate | What it means |
+|---|---|
+| **BYOS available** | [M3 migration and v1-retirement exit criteria](tdcv2-milestone-3.md#5-exit-criteria) passed; teams can create v2 VMs in their own subscriptions |
+| **Team moves complete** | Every team has a recorded target; BYOS teams moved; the hosted tier holds only eligible users or exceptions |
 
-## 6. Decisions needed
+The M3 prerequisite applies to BYOS availability, not to starting design or implementation. The independently tracked [central fleet-observability workstream](tdcv2-milestone-3.md#91-full-central-fleet-observability-independent-workstream) is not part of this prerequisite.
+
+## 5. Exit criteria
+
+### What "done" looks like
+
+1. A subscription administrator onboards a subscription, and developers create v2 VMs in it.
+2. Administrator-set VM sizes, policies and budgets are enforced when VMs are created, resized or renewed.
+3. A security incident on a VM is routed to the engineer responsible at that time, with escalation.
+4. A team moves from a TDC-owned subscription to its own, with consent, its data kept, and one manager per VM throughout.
+5. TDC-owned subscriptions hold only eligible users or recorded exceptions.
+
+### Formal exit criteria
+
+1. Both gates passed, each with reviewed evidence from at least one customer subscription run outside TDC.
+2. No VM managed by two systems at any point.
+3. The TDC-hosted tier holds only eligible users or recorded exceptions.
+
+## 6. Workstreams
+
+### 6.1 Customer subscription onboarding
+
+**Outcome.** v2 works in subscriptions TDC does not own.
+
+**Deliverables.** Subscription onboarding · scoped permissions · preflight checks.
+
+**Acceptance**
+- An administrator onboards a subscription with scoped permissions. Preflight names blockers such as quota or policy.
+
+**Depends on.** Customer-subscription layout.
+
+### 6.2 Size, policy and budget controls
+
+**Outcome.** Administrators set and enforce their own rules (Proposed placement).
+
+**Deliverables.** Allowed-size, storage, policy and budget controls · audit records.
+
+**Acceptance**
+- Allowed sizes, storage, policy and budgets are enforced on create, resize and renew. Changes are audited.
+
+**Depends on.** Onboarding; VM borrowing rules.
+
+### 6.3 Ownership and incident routing
+
+**Outcome.** Every VM has a responsible engineer and team (Proposed placement).
+
+**Deliverables.** Ownership resolution · incident routing and escalation.
+
+**Acceptance**
+- Ownership is resolved at incident time. Incidents are routed with escalation, and unowned VMs are escalated.
+
+**Depends on.** Onboarding; security signal source.
+
+### 6.4 BYOS qualification and release
+
+**Outcome.** BYOS is ready for teams.
+
+**Deliverables.** Customer-subscription security and privacy reviews · release decision.
+
+**Acceptance**
+- Security and privacy reviews pass in a customer subscription run by someone outside TDC, and the release decision is recorded.
+
+**Depends on.** Customer subscription onboarding, size, policy and budget controls, and ownership and incident routing; [M3 migration and v1-retirement exit criteria](tdcv2-milestone-3.md#5-exit-criteria) before release, not before development.
+
+### 6.5 Long-term TDC-hosted tier
+
+**Outcome.** A clear rule for who stays in TDC-owned subscriptions (Proposed).
+
+**Deliverables.** Hosted-tier eligibility rules · recorded exceptions.
+
+**Acceptance**
+- Eligibility is defined and enforced, and exceptions are recorded.
+
+**Depends on.** Capacity decision.
+
+### 6.6 Team-by-team moves
+
+**Outcome.** Teams that want BYOS are moved.
+
+**Deliverables.** Recorded team targets · consent · moves with data protection and single management.
+
+**Acceptance**
+- Every team has a recorded target. Moving teams consent, data is kept, and each VM has one manager.
+
+**Depends on.** BYOS released; M3 migration tooling.
+
+## 7. Decisions needed
 
 | Decision | Status | Needed by |
 |---|---|---|
@@ -73,20 +147,7 @@ Design work for governance, incident routing and the hosted tier can start earli
 | Long-term TDC-hosted eligibility | Open | Before team moves |
 | Move method between subscriptions | Open; reuse M3 tooling where possible | Before team moves |
 
-## 7. Sequence and gates
-
-| Gate | What it means |
-|---|---|
-| **BYOS available** | Teams can create v2 VMs in their own subscriptions |
-| **Team moves complete** | Every team has a recorded target; BYOS teams moved; the hosted tier holds only eligible users or exceptions |
-
-## 8. Exit criteria
-
-1. Both gates passed, each with reviewed evidence from at least one customer subscription run outside TDC.
-2. No VM managed by two systems at any point.
-3. The TDC-hosted tier holds only eligible users or recorded exceptions.
-
-## 9. Risks and dependencies
+## 8. Risks and dependencies
 
 | Risk | Impact | Mitigation |
 |---|---|---|
@@ -95,13 +156,8 @@ Design work for governance, incident routing and the hosted tier can start earli
 | Teams move twice (v1 → TDC-owned v2 → own subscription) | Medium | Explain both steps up front; reuse M3 tooling |
 | Teams stay in the hosted tier, keeping cost and capacity with TDC | Medium | Eligibility rules; a recorded target per team; quarterly review |
 
-## 10. Tracking
+## 9. Tracking
 
-- M4 epics: ADO (link TBD). Features and work items in ADO; task-level work and bugs as GitHub issues linked from ADO.
+- M4 work items: ADO (link TBD); task-level work and bugs as GitHub issues linked from ADO.
 - Live status is in ADO and GitHub. This document changes only when scope or acceptance changes.
 
-## 11. Change log
-
-| Date | Change |
-|---|---|
-| 2026-11-10 | Rewritten in the simplified milestone format. BYOS placed after the migration of existing VMs (Agreed). Work-item detail left to ADO and the previous version. |

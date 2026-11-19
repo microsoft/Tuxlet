@@ -4,7 +4,10 @@ Tuxlet is a fully **open-source, bring-your-own-subscription (BYO-sub)** redesig
 old VM service. It removes the centrally hosted service and its internal
 dependencies, and runs everything inside the **user's own
 Azure subscription** — except a single central **Log Analytics / Monitor** observability plane
-we operate for fleet health — using only public, open-source components.
+we operate for agreed fleet-health signals — using only public, open-source components.
+Detailed diagnostics stay in the hosting subscription; central observability does not mean
+exporting every diagnostic log. The [governing roadmap direction, dated 2026-11-18](roadmap/tdcv2-roadmap.md#diagnostics-and-fleet-observability)
+defines the delivery stages and the decisions required before export.
 
 > Supersedes the internal-dependent parts of the earlier prototype design (which relied on
 > internal image hosting and centrally-managed infra).
@@ -17,8 +20,9 @@ we operate for fleet health — using only public, open-source components.
    galleries, deployment pipelines, package feeds, or corp-only endpoints. Everything must be
    buildable and runnable by anyone with a public GitHub account and an Azure subscription.
 2. **Minimal central footprint.** The only thing we operate centrally is a **Log Analytics /
-   Monitor** observability plane (in our own subscription) for fleet health. All compute, state,
-   and orchestration live in the user's subscription; the user owns and pays for those.
+   Monitor** observability plane (in our own subscription) for agreed fleet-health signals.
+   Detailed diagnostics, compute, state and orchestration live in the hosting subscription;
+   the user owns and pays for those. Central ingestion costs remain an open decision before export.
 3. **BYO subscription.** The tool acts against a subscription the user provides. Auth is the
    user's own Azure identity (Azure CLI / VS Code sign-in). No shared service principals.
 4. **CLI is the product; the extension is a thin wrapper.** All logic lives in the CLI/core
@@ -41,33 +45,37 @@ we operate for fleet health — using only public, open-source components.
 │   │  (thin wrapper)    │                              ▼              │
 │   └────────────────────┘                    ┌────────────────────┐   │
 │                                             │   tuxlet CLI       │   │
-│   ┌─────────────────────────────────────────│  (Node/TS)         │   │
-│   |                 ┌───────────────────────│  + tuxlet-core     │   │
-│   |                 |                       └─────────┬──────────┘   │
-│   |                 |                                 │              │
-└───┼─────────────────┼─────────────────────────────────┼──────────────┘
-    |                 |                                 |
-    |                 |                                 |
-    |                 | fetch catalogs / plans          │ user identity
-    |                 ▼                                 │ (ARM tokens)
-    |   ┌─────────────────────────────┐                 ▼
-    |   │      Public GitHub repos    │      ┌─────────────────────────────┐
-    |   │  • images/recipes catalog   │      │  User's Azure subscription  │
-    |   │  • monitoring op plans      │      │                             │
-    |   └─────────────────────────────┘      │  RG: tuxlet                 │
-    |                 ▲                      │   ├─ VNet + Bastion subnet  │
-    |                 │ pulled at runtime    │   ├─ Azure Bastion (Std)    │
-    |                 │ by service           │   ├─ Service                │
-    |                 └──────────────────────│   │   (Azure Automation /   │
-    ├────────────────────────────────────────|   |    Functions + MI)      │
-    |                                        │   └─ Dev VMs (tagged)       │
-    |   ┌───────────────────────────────┐    └─────────────────────────────┘
-    |   │  Our's Azure subscription     │
-    |   │                               │
-    |   │  RG: tuxlet                   │
-    └───│──>└─ Log Analytics / Monitor  │
+│                                             │  (Node/TS)         │   │
+│                     ┌───────────────────────│  + tuxlet-core     │   │
+│                     |                       └─────────┬──────────┘   │
+│                     |                                 │              │
+└─────────────────────┼─────────────────────────────────┼──────────────┘
+                      |                                 |
+                      |                                 |
+                      | fetch catalogs / plans          │ user identity
+                      ▼                                 │ (ARM tokens)
+        ┌─────────────────────────────┐                 ▼
+        │      Public GitHub repos    │      ┌─────────────────────────────┐
+        │  • images/recipes catalog   │      │  User's Azure subscription  │
+        │  • monitoring op plans      │      │                             │
+        └─────────────────────────────┘      │  RG: tuxlet                 │
+                      ▲                      │   ├─ VNet + Bastion subnet  │
+                      │ pulled at runtime    │   ├─ Azure Bastion (Std)    │
+                      │ by service           │   ├─ Service                │
+                      └──────────────────────│   │   (Azure Automation /   │
+                                             │   │    Functions + MI)      │
+                                             │   ├─ Local diagnostics      │
+                                             │   └─ Dev VMs (tagged)       │
+        ┌───────────────────────────────┐    └─────────────┬───────────────┘
+        │  Our's Azure subscription     │                  │
+        │                               │  agreed fleet   │
+        │  RG: tuxlet                   │  signals only   │
+        │   └─ Log Analytics / Monitor <───────────────────┘
         └───────────────────────────────┘
 ```
+
+The central path is gated by the export decisions in §2.6. Detailed diagnostics remain
+in the hosting subscription.
 
 ### 2.1 tuxlet-core (shared library)
 - Open-source TypeScript npm package. Encapsulates all Azure operations via public
@@ -101,15 +109,25 @@ Both are fetched at runtime so updates propagate without a client upgrade.
 - **Pulls its operation plans at runtime from the public GitHub repo** — the "pulled at runtime
   by service" arrow in the diagram (see §4).
 - Runs under an RG-scoped **user-assigned managed identity**; no shared SP, no user secrets.
-- Emits operational telemetry to the **central Log Analytics / Monitor** (see §2.6).
+- Keeps detailed operational diagnostics in the hosting subscription. Only agreed
+  fleet-health signals cross to **central Log Analytics / Monitor**, after the export
+  decisions in §2.6.
 
 ### 2.6 Central observability (Log Analytics / Monitor)
 - Hosted in **our** Azure subscription (RG `tuxlet`) — the one component we operate centrally.
-- Collects diagnostics/telemetry from each user's in-sub Service and VMs (via diagnostic
-  settings wired at provisioning) so we can observe fleet health, patch compliance, and hotfix
-  rollout across all BYO subscriptions.
-- The CLI/extension may also query it for status. Everything else — compute, state,
-  orchestration — stays in the user's own subscription.
+- Provides fleet-wide visibility across hosting subscriptions using agreed fleet-health
+  signals, not every diagnostic log. Detailed diagnostics remain available locally.
+- Before any cross-subscription export, agree the exported signals, privacy, access and
+  consent controls, and ingestion costs. Mechanisms and exact policy remain open (§8).
+- [M1](roadmap/tdcv2-milestone-1.md#66-local-diagnostics-and-support-access) proves local
+  diagnostics and temporary support access, and defines the export boundary and privacy requirements.
+  [M2](roadmap/tdcv2-milestone-2.md#4-approach-sequence-and-gates) delivers production-required diagnostics
+  and cross-subscription service-level measurement with release evidence.
+- [Full central fleet observability](roadmap/tdcv2-milestone-3.md#91-full-central-fleet-observability-independent-workstream)
+  is scheduled during M3 as a separately owned and accepted workstream. Its delivery is not a
+  prerequisite for starting or finishing VM migration, retiring v1, or closing M3.
+- The CLI/extension may also query central signals for status; local diagnostics and the
+  M2 production requirements do not depend on the full M3 central capability.
 
 ---
 
@@ -126,9 +144,10 @@ Creates, in the user's subscription:
 3. **Azure Bastion** — Standard SKU with `enableTunneling=true` (native client tunnel support).
 4. **In-sub Service** — the operator that runs maintenance on the VMs: an **Azure Automation
    Account** (or Function App) plus a **user-assigned managed identity** scoped to RG `tuxlet`.
-   Provisioning also wires **diagnostic settings** on the VMs/Bastion/Service to stream
-   telemetry to the **central Log Analytics / Monitor workspace in our subscription** (§2.6);
-   the workspace itself is not created in the user's sub.
+   Provisioning also configures **subscription-local diagnostics** for the VMs/Bastion/Service.
+   Central export is not an unconditional provisioning step: it must follow the agreed
+   export boundary, privacy, access and consent controls, and ingestion-cost decisions (§2.6).
+   The central workspace is separate from local diagnostic storage.
 
 After provisioning, **the in-sub Service — not the client — is the mechanism used to run
 operations on the VMs.** The CLI/extension talk to Azure control plane for lifecycle, but
@@ -152,8 +171,9 @@ e.g. **OS updates and critical hotfixes** — on a schedule.
   no user secrets.
 - Executes on VMs via `RunCommand` / Update Manager against the sub's own VMs, reachable over
   the VNet/Bastion.
-- Emits run/telemetry to the **central Log Analytics / Monitor** (§2.6) via diagnostic settings;
-  it hosts no observability store of its own.
+- Keeps detailed run diagnostics in the hosting subscription for local queries and bounded
+  support access. Only agreed fleet-health signals are exported to **central Log Analytics /
+  Monitor** after the decisions in §2.6. Local diagnostic queries do not require the central plane.
 
 ### 4.2 Plans loaded from GitHub (not baked in)
 - On each run, the service **pulls its operation plans from a pre-defined public GitHub repo**.
@@ -212,7 +232,7 @@ e.g. **OS updates and critical hotfixes** — on a schedule.
 |---|---|---|
 | State store | Central internal database | VM tags in user's sub |
 | Orchestration | Central service | Per-sub in-sub Service |
-| Observability | Internal logging | Central Log Analytics / Monitor (our sub) |
+| Observability | Internal logging | Detailed diagnostics in the hosting sub; agreed fleet-health signals in central Log Analytics / Monitor (§2.6) |
 | Images | Internal image gallery | Public images via GitHub catalog |
 | Recipes/plans | Internal configuration | Public GitHub repos, runtime-loaded |
 | Scheduled ops | Central timer triggers | GitHub-driven in-sub operator |
@@ -234,9 +254,11 @@ e.g. **OS updates and critical hotfixes** — on a schedule.
 - Team scope & policy: in an open-source, BYO-sub world, how is a **"team"** defined (e.g., users
   reporting to the same L3/L4 manager)? Can we enforce per-team limits (e.g., allowed images) and
   support configurable per-team policies (see §10)?
-- Central observability boundary: exactly what telemetry crosses from a user's sub into our
-  Log Analytics / Monitor, how it stays privacy-preserving / opt-in, and who pays for ingestion
-  — the one place Tuxlet is not purely BYO-sub.
+- Central observability boundary: which agreed fleet-health signals cross from a hosting sub
+  into our Log Analytics / Monitor; privacy, access and consent controls; and ingestion costs,
+  including who pays. These decisions are required before export; mechanisms, exact policy
+  and any opt-in default remain open. M1 defines the boundary and privacy requirements;
+  M2 must still deliver production-required diagnostics and service-level measurement (§2.6).
 - Plan integrity: signing/verification of GitHub-hosted plans and catalogs before execution.
 - Catalog/plan repo governance: who can publish, review, and pin refs.
 - OS-update mechanism: Azure Update Manager vs RunCommand scripts per recipe.
