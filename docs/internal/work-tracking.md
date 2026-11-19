@@ -11,8 +11,10 @@ Tuxlet uses Azure DevOps and GitHub for different parts of project tracking:
 - GitHub holds contributor-facing designs, decisions, tasks, bugs, feature
   requests, implementation discussion, and pull requests.
 
-GitHub Issues are the source of truth for detailed work. Azure DevOps work items
-link to the relevant Issues instead of copying their content.
+Each artifact remains authoritative for its purpose. Approved specifications
+define required behavior, implementation plans define the delivery approach,
+and GitHub Issues track assigned execution details and live status. Azure DevOps
+work items link to these repository artifacts instead of copying their content.
 
 This model lets maintainers report progress through an existing planning system
 while keeping the information needed to contribute in the repository.
@@ -21,8 +23,8 @@ while keeping the information needed to contribute in the repository.
 
 1. Put contributor-facing information in GitHub.
 2. Put internal prioritization, schedules, and reporting in Azure DevOps.
-3. Keep detailed scope, acceptance criteria, and implementation notes in one
-   place: the GitHub Issue.
+3. Keep each type of information in its authoritative artifact. Do not copy
+   reviewed specifications or plans into GitHub Issues or Azure DevOps.
 4. Create Azure DevOps work items when the team schedules the work. Do not
    create a large speculative backlog in both systems.
 5. Keep committed documentation and Issues suitable for a future public
@@ -72,12 +74,17 @@ Use them for:
 - planned implementation tasks;
 - bugs;
 - feature requests;
-- acceptance criteria and implementation discussion;
+- task-level scope, acceptance criteria, and implementation discussion;
 - dependencies and links to relevant designs, ADRs, and specifications.
 
 Use the `spec-work` label for implementation Issues derived from approved
 specifications. Keep those Issues distinct from incoming bug reports and feature
 requests.
+
+For specification-driven work, the Issue links to the approved specification
+and implementation plan without replacing or overriding them. For a small,
+well-understood change that does not need separate artifacts, the Issue can
+contain its behavioral scope and delivery plan.
 
 ## Work item hierarchy
 
@@ -86,21 +93,40 @@ Objective or key result       (Azure DevOps)
 └─ Epic                       (Azure DevOps)
    └─ Feature                 (Azure DevOps)
       └─ PBI                  (Azure DevOps)
-         └─ GitHub Issue(s)   (detailed source of truth)
+         └─ GitHub Issue(s)   (execution tracking)
 ```
 
 The Azure DevOps process uses PBIs at approximately the same level as user
 stories. GitHub Issues provide the task and bug detail below a PBI.
 
+## Track releases in GitHub
+
+Use GitHub to show contributors and users what a release contains:
+
+- Use a GitHub milestone to group the public Issues and pull requests planned
+  for a release and to show their completion progress.
+- Use labels on pull requests to categorize user-visible changes, such as
+  features, fixes, and breaking changes.
+- Publish a GitHub Release for each shipped version. Use GitHub-generated
+  release notes to list merged pull requests, contributors, and the full
+  changelog.
+
+Azure DevOps remains authoritative for internal schedules, priorities, and
+reporting. A GitHub milestone shows public release scope; it must not expose
+internal dates or planning information. The team can add a GitHub Project later
+if contributors need a public roadmap or richer release views.
+
 ## Link Azure DevOps and GitHub
 
-The proposed integration uses the
+The proposed integration would use the
 [Azure Boards app for GitHub](https://learn.microsoft.com/en-us/azure/devops/boards/github/install-github-app?view=azure-devops).
-Repository and Azure DevOps administrators must complete the one-time setup.
-Limit the app to this repository and the Azure DevOps project that owns the
+The documentation does not explain whether a private Azure DevOps project can
+connect to a public repository. Repository, Azure DevOps, and security owners
+must check and approve this configuration before setup. If they approve it,
+limit the app to this repository and the Azure DevOps project that owns the
 planning backlog.
 
-After setup:
+After approval and setup:
 
 - Put `AB#<PBI-id>` in a GitHub Issue description to link the Issue to its PBI.
 - Put `AB#<PBI-id>` in a pull request description to link the pull request.
@@ -115,6 +141,10 @@ A GitHub repository can connect to only one Azure DevOps organization and
 project through this integration. Contributors who create links need access to
 both systems.
 
+Until the integration is verified and approved, record public GitHub URLs only
+in private Azure DevOps work items. Do not put `AB#` references in public GitHub
+Issues, pull requests, or commits.
+
 Automatic creation of an Azure DevOps item for every GitHub Issue is out of
 scope. Most tasks and bugs do not need a separate Azure DevOps item, and
 automatic creation would add duplicate backlog entries.
@@ -126,7 +156,8 @@ automatic creation would add duplicate backlog entries.
 3. Record durable decisions in ADRs. Translate approved designs into specs and
    implementation Issues when the [spec workflow](../specs/README.md) applies.
 4. When the team schedules work, create a PBI in Azure DevOps.
-5. Add `AB#<PBI-id>` to each related GitHub Issue description.
+5. Before integration approval, add the public GitHub URLs to the private PBI.
+   After approval and setup, use `AB#<PBI-id>` as described above.
 6. Complete design discussion, implementation, review, and bug tracking in
    GitHub.
 7. Close Issues through their pull requests. Close the PBI when its linked
@@ -146,7 +177,7 @@ this tracking model:
 
 The task template should include:
 
-- an optional `AB#<PBI-id>` tracking reference;
+- a tracking reference that follows the approved integration policy;
 - a description and reason for the work;
 - in-scope and out-of-scope boundaries;
 - acceptance criteria;
@@ -160,10 +191,11 @@ template applies a label, verify that the label exists in the repository.
 
 | Topic | Status |
 |---|---|
-| Detailed work location | **Proposed decision:** tasks and bugs use GitHub Issues as their source of truth. |
+| Artifact authority | **Proposed decision:** approved specifications define behavior, plans define delivery approach, and GitHub Issues track assigned execution and status. |
 | Planning hierarchy | **Proposed decision:** objectives, epics, features, and PBIs remain in Azure DevOps. |
 | PBI detail | **Proposed decision:** each PBI links directly to its GitHub Issues; the PBI does not duplicate their descriptions. |
-| Cross-system linking | **Proposal:** use the Azure Boards app and `AB#` references after administrators complete setup. |
+| Release tracking | **Proposal:** use GitHub milestones for public release scope and GitHub Releases for user-facing changelogs. |
+| Cross-system linking | **Proposal:** verify that a private Azure DevOps project can connect to a public repository before using the Azure Boards app or public `AB#` references. Until then, keep public GitHub URLs in private PBIs. |
 | Automatic work-item creation | **Proposed decision:** do not create an Azure DevOps item for every GitHub Issue. |
 | Issue templates | **Proposal:** add bug, feature-request, and task templates in a separate pull request after this model is approved. |
 
