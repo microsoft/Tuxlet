@@ -9,6 +9,12 @@ translation into specs and plans, but does not approve it. Keep specs readable,
 versioned, and reviewable. One spec can depend on several ADRs, and an ADR can
 constrain several specs. A feature does not automatically need a new ADR.
 
+**Exception:** the Milestone 1 In-sub Service is a scoped Spec Kit pilot. Its
+spec, plan, and tasks live in numbered `specs/NNN-<name>/` folders under the
+[Spec Kit constitution](../../.specify/memory/constitution.md), not here. Do not
+draft a parallel spec in this folder for it. See the
+[repository guidance](../../.github/copilot-instructions.md#spec-kit-pilot-milestone-1-in-sub-service-only).
+
 ## Workflow
 
 1. Write or reuse a human-oriented design or ADR. Identify the capability to
