@@ -37,6 +37,15 @@ public sealed class EntraTokenVerifierTests : IDisposable
     }
 
     [Fact]
+    public async Task Accepts_a_token_when_the_audience_is_configured_in_uppercase()
+    {
+        var upper = new EntraTokenVerifier(keys, TestIds.Tenant, TestIds.ApiAudience.ToUpperInvariant().Replace('3', 'A'));
+        var token = TestTokens.Mint(key.Credentials, audience: TestIds.ApiAudience.Replace('3', 'a'));
+
+        Assert.Equal(TokenVerificationStatus.Verified, (await upper.VerifyAsync(token, Cancel)).Status);
+    }
+
+    [Fact]
     public async Task Rejects_the_v1_sts_issuer()
     {
         var token = TestTokens.Mint(key.Credentials, change: p => p["iss"] = $"https://sts.windows.net/{TestIds.Tenant}/");

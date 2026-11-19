@@ -31,7 +31,8 @@ internal sealed class EntraTokenVerifier : ITokenVerifier
 
         this.configurationManager = configurationManager;
         validIssuer = $"https://login.microsoftonline.com/{Guid.Parse(tenantId):D}/v2.0";
-        validAudience = apiAudience;
+        // Entra v2 `aud` is the lowercase client ID and audience matching is case-sensitive.
+        validAudience = Guid.TryParse(apiAudience, out var audience) ? audience.ToString("D") : apiAudience;
     }
 
     /// <summary>Builds the cached, rate-limited key source for a tenant.</summary>

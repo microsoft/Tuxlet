@@ -184,9 +184,33 @@ impl Config {
         {
             bail!("The VM ID must belong to the configured central subscription.");
         }
-        crate::name(parts[4])?;
-        crate::name(parts[8])
+        // Existing resources follow Azure's naming rules, not the stricter PoC creation rules.
+        if !azure_group_name(parts[4]) || !azure_vm_name(parts[8]) {
+            bail!("The VM ID has an invalid resource group or VM name.");
+        }
+        Ok(())
     }
+}
+
+/// Azure resource group: 1-90 letters, digits, `_`, `-`, `.`, `(`, `)`; not ending in `.`.
+fn azure_group_name(value: &str) -> bool {
+    (1..=90).contains(&value.chars().count())
+        && !value.ends_with('.')
+        && value
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '(' | ')'))
+}
+
+/// Azure VM: 1-64 characters without whitespace, controls, or reserved punctuation;
+/// not starting with `_` or ending in `.` or `-`.
+fn azure_vm_name(value: &str) -> bool {
+    const RESERVED: &str = "~!@#$%^&*()=+[]{}\\|;:'\",<>/?`";
+    (1..=64).contains(&value.chars().count())
+        && !value.starts_with('_')
+        && !value.ends_with(['.', '-'])
+        && value
+            .chars()
+            .all(|c| !c.is_whitespace() && !c.is_control() && !RESERVED.contains(c))
 }
 
 pub fn data_root() -> Result<PathBuf> {
@@ -304,6 +328,37 @@ mod tests {
             ))
             .unwrap();
         assert!(config.validate_vm_id("/subscriptions/other/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm").is_err());
+        let vm_id = |group: &str, vm: &str| {
+            format!(
+                "{}/providers/Microsoft.Compute/virtualMachines/{vm}",
+                config.group_id(group)
+            )
+        };
+        let long_group = "g".repeat(90);
+        let long_vm = "v".repeat(64);
+        for (group, vm) in [
+            ("rg_(core).v2", "vm.build-01"),
+            (long_group.as_str(), long_vm.as_str()),
+        ] {
+            config.validate_vm_id(&vm_id(group, vm)).unwrap();
+        }
+        let too_long_group = "g".repeat(91);
+        let too_long_vm = "v".repeat(65);
+        for (group, vm) in [
+            ("rg.", "vm"),
+            ("rg;x", "vm"),
+            (too_long_group.as_str(), "vm"),
+            ("rg", too_long_vm.as_str()),
+            ("rg", "_vm"),
+            ("rg", "vm-"),
+            ("rg", "vm&x"),
+            ("rg", "vm x"),
+        ] {
+            assert!(
+                config.validate_vm_id(&vm_id(group, vm)).is_err(),
+                "{group}/{vm}"
+            );
+        }
         assert!(https("http://example.test").is_err());
         assert!(https("https://user:password@example.test").is_err());
     }
