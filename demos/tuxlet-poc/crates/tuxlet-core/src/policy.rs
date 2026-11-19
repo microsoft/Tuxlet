@@ -21,12 +21,22 @@ pub fn limit_tag(user: &str) -> Result<String> {
     Ok(format!("{VM_LIMIT_TAG}-{}", oid.hyphenated()))
 }
 
+/// Mirrors the API's `Tags.parseCount`: ASCII digits only, leading zeros ignored.
 fn number(value: &Value, max: u32) -> Option<u32> {
     let text = value.as_str()?;
-    if text.is_empty() || text.len() > 4 || !text.bytes().all(|b| b.is_ascii_digit()) {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    text.parse().ok().filter(|n| *n <= max)
+    let significant = text.trim_start_matches('0');
+    if significant.len() > 9 {
+        return None;
+    }
+    let n = if significant.is_empty() {
+        0
+    } else {
+        significant.parse().ok()?
+    };
+    Some(n).filter(|n| *n <= max)
 }
 
 fn tag<'a>(tags: &'a Map<String, Value>, key: &str) -> Option<(&'a String, &'a Value)> {
@@ -49,7 +59,9 @@ pub fn limits(tags: &Value) -> Value {
             let id = k.to_ascii_lowercase().strip_prefix(&prefix)?.to_owned();
             let mut value = entry(k, v);
             value["user"] = json!(id);
-            if Uuid::parse_str(&id).is_err() {
+            // The API only looks up the canonical hyphenated form.
+            let canonical = Uuid::parse_str(&id).is_ok_and(|u| u.hyphenated().to_string() == id);
+            if !canonical {
                 value["valid"] = json!(false);
             }
             Some(value)
@@ -107,16 +119,26 @@ mod tests {
             format!("TuxletVmLimit-{user}"):"0",
             "TuxletVmLimit-not-a-guid":"1",
             "TuxletVmLimit-00000000-0000-0000-0000-000000000043":"-1",
+            "TuxletVmLimit-44444444444444444444444444444444":"1",
+            "TuxletVmLimit-{55555555-5555-5555-5555-555555555555}":"1",
+            "TuxletVmLimit-66666666-6666-6666-6666-666666666666":"00002",
             "TuxletDeployment":"tuxlet-shared"
         }));
         assert_eq!(listed["default"]["limit"], 2);
         let users = listed["users"].as_array().unwrap();
-        assert_eq!(users.len(), 3);
+        assert_eq!(users.len(), 6);
         let find = |id: &str| users.iter().find(|u| u["user"] == id).unwrap();
         assert_eq!(find(user)["limit"], 0);
         assert_eq!(find(user)["valid"], true);
         assert_eq!(find("not-a-guid")["valid"], false);
         assert_eq!(find("00000000-0000-0000-0000-000000000043")["valid"], false);
+        assert_eq!(find("44444444444444444444444444444444")["valid"], false);
+        assert_eq!(
+            find("{55555555-5555-5555-5555-555555555555}")["valid"],
+            false
+        );
+        assert_eq!(find("66666666-6666-6666-6666-666666666666")["limit"], 2);
+        assert_eq!(find("66666666-6666-6666-6666-666666666666")["valid"], true);
         assert!(limits(&json!({}))["default"].is_null());
     }
 
@@ -130,6 +152,8 @@ mod tests {
         assert!(check_apt_update_hours(720).is_ok());
         assert!(check_apt_update_hours(721).is_err());
         assert_eq!(number(&json!("0010"), 1000), Some(10));
+        assert_eq!(number(&json!("0000000000000000000012"), 1000), Some(12));
+        assert_eq!(number(&json!("99999999999999999999"), 1000), None);
         assert_eq!(number(&json!("+1"), 1000), None);
         assert_eq!(number(&json!(5), 1000), None);
     }

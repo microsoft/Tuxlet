@@ -1,6 +1,9 @@
 set -eu
 . /etc/os-release
-test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
+if [ "$ID" != ubuntu ] || [ "$VERSION_ID" != 24.04 ]; then
+    echo 'Remote Desktop setup supports Ubuntu 24.04 only.' >&2
+    exit 1
+fi
 sudo -n apt-get update
 sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 xfce4-terminal xrdp xorgxrdp dbus-x11
 printf '%s\n' 'exec startxfce4' > "$HOME/.xsession"

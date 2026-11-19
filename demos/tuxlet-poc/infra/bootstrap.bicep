@@ -5,7 +5,9 @@ param subscriptionId string = subscription().subscriptionId
 @description('Client ID of the single-tenant API application exposing user_impersonation.')
 param apiAudience string
 param name string = 'tuxlet-admin'
-param deploymentTag string = ''
+@description('Bootstrap resource group name; the API refuses to start without it.')
+@minLength(1)
+param deploymentTag string
 @description('Set both registryServer and pullIdentityId for private ACR pulls.')
 param registryServer string = ''
 param pullIdentityId string = ''

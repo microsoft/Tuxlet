@@ -68,9 +68,6 @@ Administrators retain their normal Azure control-plane access, but guest enrollm
 requires the VM's owning Tuxlet user.
 
 This local implementation does not prove Azure deployment or hardware compatibility.
-The [draft spec](../../docs/specs/central-subscription-poc.md) and
-[plan](../../docs/internal/plans/central-subscription-poc.md) distinguish user-directed
-scope from architecture still requiring review.
 
 ## Build on Windows, macOS, or Linux
 
