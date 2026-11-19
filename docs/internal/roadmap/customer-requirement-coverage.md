@@ -12,15 +12,18 @@ identify contributing components and services, and define acceptance evidence.
 Resolve only the decisions that block the selected scope.
 
 Outcome names and descriptions are generalized; they do not reproduce the
-source requirements in full.
+source requirements in full. The `CR-01` through `CR-25` labels retain the
+identifiers from the source requirements document; they are not a new
+numbering scheme. Reference a row by its source identifier, descriptive name
+and direct link, for example [CR-01 - Full Linux development VMs](#cr-01).
 
 ## How to read the map
 
 The milestone sequence is:
 
-- **M1 - Workflow proof:** demonstrate selected developer and operator journeys
-  under controlled conditions, with working baseline controls and evidence
-  for the acceptance gates below.
+- **M1 - Selected workflow validation:** demonstrate selected developer and
+  operator journeys under controlled conditions, with working baseline controls
+  and evidence for the acceptance gates below.
 - **M2 - Release qualification:** qualify the supported experience for its
   initial operating environment, extending M1 evidence to release coverage
   and production conditions.
@@ -29,12 +32,14 @@ The milestone sequence is:
 - **M4 - Customer-subscription qualification:** qualify customer-owned
   subscriptions and customer-administrator capabilities.
 
-Each cell describes planned scope, not completed work:
+Each cell describes proposed milestone behavior, not completed work. Acceptance
+requires an approved spec and evidence for the stated scope and operating
+environment. M1 validates the selected workflow under controlled conditions;
+M2 qualifies the supported release scope for production use.
 
-- **Proof:** selected evidence that reduces uncertainty; not full acceptance.
+The following markers identify limits or unresolved scope:
+
 - **Partial:** a defined portion of the outcome, with remaining scope elsewhere.
-- **Target:** intended acceptance for the stated operating environment,
-  subject to an approved spec and evidence.
 - **Decision:** placement or acceptance scope remains unresolved.
 - **Research / Conditional:** investigation only, or scope included only after
   an explicit selection and qualification.
@@ -61,31 +66,31 @@ the scope of optional graphical features.
 
 | Customer outcome | M1 | M2 | M3 | M4 | Remaining scope or decision |
 | --- | --- | --- | --- | --- | --- |
-| Full Linux development VMs | Proof: create, configure, connect and delete one full VM. | Target: supported headless workflow. | Target: usable VMs under one manager. | Target: customer-subscription workflow. | Supported OS/client combinations. |
-| Customer-owned subscriptions | Proof: separated administrator, developer and operator roles. | -- | -- | Target: customer-owned resources, quota and charges. | Supported deployment shapes. |
-| Administrator onboarding and preflight | Partial: identity, permission and asset checks. | Partial: released-configuration readiness. | Partial: migration readiness. | Target: onboarding, actionable preflight and rerunnable results. | Full customer-admin readiness checks. |
-| Approved images and recipes | Proof: one versioned recipe, approved assets, trust checks and customization. | Target: trusted distribution and updates for supported recipes. | Partial: configuration/dependency mapping. | Target: customer asset-access boundaries. | Provenance, revocation and extension scope. |
-| OS and kernel compatibility | Proof: one approved image/kernel pair. | Partial: supported OS/kernel baseline. | Target: preserve or resolve compatibility. | Partial: qualify selected combinations. | Additional distributions, custom kernels and virtualization. |
-| CLI and editor experience | Proof: create/status/logs/connect/delete; stable automation output. | Target: agreed operations and client compatibility. | Partial: migration guidance/access validation. | Partial: customer-admin workflows. | Complete release operation set. |
-| Headless authentication | Research: supported flows; authenticate the proof. | Target: attributable, revocable access to declared services. | Target: preserve authentication. | Target: customer identity boundaries. | Credential lifetime, revocation and clean-environment acceptance. |
-| Access to approved private resources | Research: networking/compliance dependencies. | Target: headless access to declared private resources. | Target: preserve access. | Target: customer network/compliance boundaries. | Supported integrations and dependency commitments. |
-| Private ingress and controlled forwarding | Proof: SSH/editor access; no public IP by default. | Target: ingress, forwarding controls and diagnostics. | Target: preserve access; remove obsolete paths. | Target: customer exposure controls. | Allowed forwarding and exposure policy. |
-| Compute and storage choice | Proof: one approved compute/disk configuration. | Partial: supported baseline and policy checks. | Partial: capacity/data-protection planning. | Partial: customer quota and size/storage controls. | Pooled allocation, specialized hardware and raw devices. |
-| Persistent developer and agent work | Related proof: setup survives client exit. | Target: detached work survives; legitimate activity prevents inappropriate reclamation. | Target: interruption/recovery safeguards. | Target: customer activity policy. | Supported activity and recovery cases. |
-| Lease and lifecycle controls | Proof: selected operations, independent maintenance and cleanup. | Target: self-service operations, warnings, exceptions and explicit data consequences. | Target: recovery limits and single lifecycle owner. | Target: customer lease/lifecycle policy. | Remaining recovery, resize, rebuild, hibernation and data-protection operations. |
-| Background-service responsibilities | Target: owners, boundaries, health signals and tested proof-function recovery. | Target: all required released functions. | Target: continuity after transition. | Target: customer operating responsibilities. | Disposition of remaining background functions. |
-| Reliability and diagnostics | Target: real repeatable checks, recoverable/redacted logs, temporary access and visible collection failures. | Target: ongoing canary, release diagnostics and reliability evidence. | Target: migration monitoring/recovery/handoff. | Target: customer diagnostic boundaries. | Release objectives and evidence period. |
-| Security and artifact trust | Target: reviewed/tested proof permissions, asset trust, revocation and safe diagnostics. | Target: release-wide baseline, trusted updates/rollback and protective controls. | Target: preserve controls; remove obsolete access. | Target: customer security qualification. | Release update, rollback and mitigation coverage. |
-| Pilot and migration continuity | Partial: acceptance, recovery and transition boundaries. | Target: controlled pilot and release decision. | Target: phased migration, continuity/recovery and handoff. | Target: customer pilot and voluntary moves. | Pilot placement, hosted scope and exception duration. |
-| Administrator policy and budget controls | Target: proof permissions, test limits and cleanup. | Partial: released-environment policy/cost controls. | Target: policy and cost ownership preserved. | Target: customer allocation, budgets, lifecycle and audit. | Release minimum versus customer self-service. |
-| Optional graphical and preview workflows | Preserve headless independence. | Decision. | -- | Decision. | Unscheduled; optional GUI/preview scope. |
-| Additional processor architectures | Decision: placement and qualification prerequisites. | Conditional: selected/qualified architectures only. | Preserve the selected baseline. | Conditional: selected/qualified architectures only. | Release inclusion and supported combinations. |
-| External-organization identities | -- | -- | -- | Decision: separate from subscription ownership. | Unscheduled; sponsorship, access, revocation and offboarding. |
-| Contributions and extensions | Partial: repository/reuse decisions and contribution owners. | Partial: shipped-component maintainership/release controls. | Preserve ownership through handoff. | Partial: customer-extension boundaries. | Broader extension model. |
-| Accelerator compute | -- | -- | -- | -- | Evaluation only: demand, cost, security and supportability. |
-| Additional transports and clients | -- | -- | -- | -- | Evaluation only: validated scenario, owner and measurable benefit. |
-| Attributable ownership and temporary access history | Target: identity/cost attribution before use; proof-operation and grant history. | Target: history and access-revocation checks for released operations. | Target: event-time attribution preserved. | Target: customer administration and temporary access. | Lending/borrowing scope and authorization rules. |
-| Incident responsibility and escalation | Target: controlled-event resolution and escalation. | Target: released-state and signal-integration qualification. | Target: delayed signals and ownership changes. | Target: customer routing and temporary-access cases. | Supported integrations and routing-state coverage. |
+| <a id="cr-01"></a>CR-01 - Full Linux development VMs | Create, configure, connect and delete one full VM in the selected M1 configuration. | Qualify the supported headless workflow for production use. | Keep VMs usable under one manager. | Qualify the customer-subscription workflow. | Supported OS/client combinations. |
+| <a id="cr-02"></a>CR-02 - Customer-owned subscriptions | Demonstrate separated administrator, developer and operator roles in the selected M1 workflow. | -- | -- | Qualify customer-owned resources, quota and charges. | Supported deployment shapes. |
+| <a id="cr-03"></a>CR-03 - Administrator onboarding and preflight | Partial: identity, permission and asset checks. | Partial: released-configuration readiness. | Partial: migration readiness. | Qualify onboarding, actionable preflight and rerunnable results. | Full customer-admin readiness checks. |
+| <a id="cr-04"></a>CR-04 - Approved images and recipes | Validate one versioned recipe, approved assets, trust checks and customization. | Qualify trusted distribution and updates for supported recipes. | Partial: configuration/dependency mapping. | Enforce customer asset-access boundaries. | Provenance, revocation and extension scope. |
+| <a id="cr-05"></a>CR-05 - OS and kernel compatibility | Validate one approved image/kernel pair. | Partial: supported OS/kernel baseline. | Preserve or resolve compatibility. | Partial: qualify selected combinations. | Additional distributions, custom kernels and virtualization. |
+| <a id="cr-06"></a>CR-06 - CLI and editor experience | Validate create/status/logs/connect/delete and stable automation output for the selected M1 workflow. | Qualify agreed operations and client compatibility. | Partial: migration guidance/access validation. | Partial: customer-admin workflows. | Complete release operation set. |
+| <a id="cr-07"></a>CR-07 - Headless authentication | Authenticate the selected M1 workflow; research supported authentication flows. | Qualify attributable, revocable access to declared services. | Preserve authentication. | Enforce customer identity boundaries. | Credential lifetime, revocation and clean-environment acceptance. |
+| <a id="cr-08"></a>CR-08 - Access to approved private resources | Research: networking/compliance dependencies. | Qualify headless access to declared private resources. | Preserve access. | Enforce customer network/compliance boundaries. | Supported integrations and dependency commitments. |
+| <a id="cr-09"></a>CR-09 - Private ingress and controlled forwarding | Validate SSH/editor access with no public IP by default. | Qualify ingress, forwarding controls and diagnostics. | Preserve access; remove obsolete paths. | Enforce customer exposure controls. | Allowed forwarding and exposure policy. |
+| <a id="cr-10"></a>CR-10 - Compute and storage choice | Validate one approved compute/disk configuration. | Partial: supported baseline and policy checks. | Partial: capacity/data-protection planning. | Partial: customer quota and size/storage controls. | Pooled allocation, specialized hardware and raw devices. |
+| <a id="cr-11"></a>CR-11 - Persistent developer and agent work | Validate that setup survives client exit; this does not establish persistence of running developer or agent work. | Verify that detached work survives and legitimate activity prevents inappropriate reclamation. | Qualify interruption/recovery safeguards. | Enforce customer activity policy. | Supported activity and recovery cases. |
+| <a id="cr-12"></a>CR-12 - Lease and lifecycle controls | Validate selected operations, independent maintenance and cleanup. | Qualify self-service operations, warnings, exceptions and explicit data consequences. | Enforce recovery limits and a single lifecycle owner. | Enforce customer lease/lifecycle policy. | Remaining recovery, resize, rebuild, hibernation and data-protection operations. |
+| <a id="cr-13"></a>CR-13 - Background-service responsibilities | Name owners, define boundaries and health signals, and test recovery of functions used by the selected M1 workflow. | Qualify all required released functions. | Preserve continuity after transition. | Define customer operating responsibilities. | Disposition of remaining background functions. |
+| <a id="cr-14"></a>CR-14 - Reliability and diagnostics | Run real repeatable checks; provide recoverable/redacted logs, temporary access and visible collection failures. | Run an ongoing canary and collect release diagnostics and reliability evidence. | Qualify migration monitoring/recovery/handoff. | Enforce customer diagnostic boundaries. | Release objectives and evidence period. |
+| <a id="cr-15"></a>CR-15 - Security and artifact trust | Review and test permissions, asset trust, revocation and safe diagnostics for the selected M1 workflow. | Qualify the release-wide baseline, trusted updates/rollback and protective controls. | Preserve controls; remove obsolete access. | Complete customer security qualification. | Release update, rollback and mitigation coverage. |
+| <a id="cr-16"></a>CR-16 - Pilot and migration continuity | Partial: acceptance, recovery and transition boundaries. | Run a controlled pilot and record the release decision. | Qualify phased migration, continuity/recovery and handoff. | Qualify the customer pilot and voluntary moves. | Pilot placement, hosted scope and exception duration. |
+| <a id="cr-17"></a>CR-17 - Administrator policy and budget controls | Validate permissions, test limits and cleanup for the selected M1 workflow. | Partial: released-environment policy/cost controls. | Preserve policy and cost ownership. | Qualify customer allocation, budgets, lifecycle and audit. | Release minimum versus customer self-service. |
+| <a id="cr-18"></a>CR-18 - Optional graphical and preview workflows | Preserve headless independence. | Decision. | -- | Decision. | Unscheduled; optional GUI/preview scope. |
+| <a id="cr-19"></a>CR-19 - Additional processor architectures | Decision: placement and qualification prerequisites. | Conditional: selected/qualified architectures only. | Preserve the selected baseline. | Conditional: selected/qualified architectures only. | Release inclusion and supported combinations. |
+| <a id="cr-20"></a>CR-20 - External-organization identities | -- | -- | -- | Decision: separate from subscription ownership. | Unscheduled; sponsorship, access, revocation and offboarding. |
+| <a id="cr-21"></a>CR-21 - Contributions and extensions | Partial: repository/reuse decisions and contribution owners. | Partial: shipped-component maintainership/release controls. | Preserve ownership through handoff. | Partial: customer-extension boundaries. | Broader extension model. |
+| <a id="cr-22"></a>CR-22 - Accelerator compute | -- | -- | -- | -- | Evaluation only: demand, cost, security and supportability. |
+| <a id="cr-23"></a>CR-23 - Additional transports and clients | -- | -- | -- | -- | Evaluation only: validated scenario, owner and measurable benefit. |
+| <a id="cr-24"></a>CR-24 - Attributable ownership and temporary access history | Record identity/cost attribution before use and retain operation and grant history for the selected M1 workflow. | Verify history and access revocation for released operations. | Preserve event-time attribution. | Qualify customer administration and temporary access. | Lending/borrowing scope and authorization rules. |
+| <a id="cr-25"></a>CR-25 - Incident responsibility and escalation | Demonstrate controlled-event resolution and escalation. | Qualify released states and signal integrations. | Qualify delayed signals and ownership changes. | Qualify customer routing and temporary-access cases. | Supported integrations and routing-state coverage. |
 
 ## Decisions and the work they block
 
@@ -96,8 +101,8 @@ unless a concrete dependency is identified.
 
 | Decision | Affected work | Decision point | Responsible roles |
 | --- | --- | --- | --- |
-| Representative recipe, proof configuration, permissions and component interfaces | M1 specs and implementation that depend on those choices. | Before approval of the affected spec and dependent build work. | Milestone lead, capability engineer and affected requirement/control owners. |
-| Gate checks, acceptance measures, evidence and reviewers | The applicable proof or release gate. | Define criteria before approving the affected spec; obtain required permissions and reviews before live execution or data collection. | Capability engineer, milestone lead and affected gate reviewers. |
+| Representative recipe, M1 configuration, permissions and component interfaces | M1 specs and implementation that depend on those choices. | Before approval of the affected spec and dependent build work. | Milestone lead, capability engineer and affected requirement/control owners. |
+| Gate checks, acceptance measures, evidence and reviewers | The applicable M1 or release gate. | Define criteria before approving the affected spec; obtain required permissions and reviews before live execution or data collection. | Capability engineer, milestone lead and affected gate reviewers. |
 | Release operation set, OS/kernel and hardware coverage, persistent-work safeguards and excluded deployment shapes | M2 release planning and affected M2 specs. | Placement at M1 exit; exact behavior before approval of dependent M2 specs. | Milestone lead and requirement owners, with capability engineers. |
 | Customer deployment, administration and policy scope | Affected M4 specs and qualification; any earlier architectural dependency. | Placement at M1 exit; settle an earlier dependency before its affected design/build work. | Requirement owners, milestone lead and affected capability/control owners. |
 | Optional capabilities and evaluation-only features | Only the capability being considered and demonstrated dependencies. | Before committing delivery scope; no implied milestone commitment. | Requirement owners and the responsible engineering lead. |
@@ -115,7 +120,7 @@ requires working behavior. Implement the applicable control, exercise its
 success and failure cases, and retain reviewable evidence.
 
 M2 extends those controls to the supported release scope and supplies the
-production evidence that a controlled proof cannot establish. It is not the
+production evidence that controlled M1 validation cannot establish. It is not the
 first time security, privacy, diagnostics or accountability are tested.
 
 ### M1 commitments to reconcile with the roadmap
@@ -123,12 +128,13 @@ first time security, privacy, diagnostics or accountability are tested.
 The following are substantive M1 acceptance additions or clarifications, not
 editorial changes to PR #11:
 
-- Working privacy and retention controls for proof data, verified before M1 exit.
+- Working privacy and retention controls for data collected in M1, verified
+  before M1 exit.
 - Controlled-event responsibility resolution and incident escalation, beyond
   resource attribution and diagnostic access.
-- A pre-create estimate, actual proof-resource cost measurement, and enforcement
+- A pre-create estimate, actual M1 resource cost measurement, and enforcement
   of approved test limits.
-- Explicit proof-stage acceptance checks for asset trust, measurement,
+- Explicit M1 acceptance checks for asset trust, measurement,
   accessibility and operating recovery.
 
 The milestone engineering lead reviews feasibility and dependencies with the
@@ -142,15 +148,15 @@ these commitments.
 | Gate | Required at M1 exit | Additional evidence required in M2 |
 | --- | --- | --- |
 | Workflow correctness and recovery | Two controlled real runs from recorded inputs; successful provisioning and access; inspectable setup failure; client-disconnection recovery; no duplicate resources or unsafe action replay; reconciled cleanup. | Qualification across the supported recipe, client and operation set; recovery for the additional released lifecycle paths. |
-| Identity, networking and artifact trust | Review the proof's trust boundaries before live execution. Demonstrate scoped permissions, denied unauthorized actions, no public IP by default, working asset-trust checks, and support-grant expiry and revocation. | Complete release-scope security review and qualify supported identity integrations, distribution, updates, rollback and mitigation paths. Controls needed for additional released capabilities must be operating before use. |
-| Privacy and diagnostic access | Approve the proof's collection purpose, fields, access and retention before collection. Verify redaction, authorized access, denied access and retention enforcement for collected data. | Review additional released data flows and notices; qualify retention, access and privacy behavior across supported release configurations. |
-| Reliability and measurement | Agree measurable acceptance criteria and define release reliability objectives and their measurement. Exercise a repeatable real end-to-end check, interruption and dependency-failure cases, and visible collection failure. Capture results without success-shaped fallbacks. | Run an ongoing canary and collect pilot-duration and broader-coverage evidence against the agreed release objectives. Do not infer sustained reliability from two proof runs. |
-| Support and incident accountability | Record responsible identities and cost ownership before use. Retain proof-operation history. Use controlled events to demonstrate diagnostic correlation, responsibility resolution, escalation and the support recovery procedure. | Qualify all supported operation states, signal integrations and the operational support path, including applicable delayed-event and access-change cases. |
-| Performance and cost | Measure proof-stage timings, show the estimate for the selected configuration before creation, record actual resource cost, enforce test limits, and demonstrate cleanup. | Validate representative release workloads, capacity and cost reporting. Supply estimates for additional released cost-changing operations and assess performance against agreed targets. |
-| Maintainability and operation | CI exercises the proof's contracts and critical flows. Name component and operating owners; test an independent maintenance action and document recovery and cleanup. | Extend automated coverage and operating procedures to the release matrix, packaging, distribution and lifecycle-policy baseline. |
-| Accessibility and usability | Exercise the selected CLI and editor journey with keyboard access, clear errors and a complete headless path. Record accessibility issues against explicit proof acceptance criteria. | Complete the accessibility and globalization qualification applicable to supported release clients and platforms. |
+| Identity, networking and artifact trust | Review the selected M1 workflow's trust boundaries before live execution. Demonstrate scoped permissions, denied unauthorized actions, no public IP by default, working asset-trust checks, and support-grant expiry and revocation. | Complete release-scope security review and qualify supported identity integrations, distribution, updates, rollback and mitigation paths. Controls needed for additional released capabilities must be operating before use. |
+| Privacy and diagnostic access | Approve the collection purpose, fields, access and retention for M1 data before collection. Verify redaction, authorized access, denied access and retention enforcement for collected data. | Review additional released data flows and notices; qualify retention, access and privacy behavior across supported release configurations. |
+| Reliability and measurement | Agree measurable acceptance criteria and define release reliability objectives and their measurement. Exercise a repeatable real end-to-end check, interruption and dependency-failure cases, and visible collection failure. Capture results without success-shaped fallbacks. | Run an ongoing canary and collect pilot-duration and broader-coverage evidence against the agreed release objectives. Do not infer sustained reliability from two controlled M1 runs. |
+| Support and incident accountability | Record responsible identities and cost ownership before use. Retain operation history for the selected M1 workflow. Use controlled events to demonstrate diagnostic correlation, responsibility resolution, escalation and the support recovery procedure. | Qualify all supported operation states, signal integrations and the operational support path, including applicable delayed-event and access-change cases. |
+| Performance and cost | Measure M1 workflow timings, show the estimate for the selected configuration before creation, record actual resource cost, enforce test limits, and demonstrate cleanup. | Validate representative release workloads, capacity and cost reporting. Supply estimates for additional released cost-changing operations and assess performance against agreed targets. |
+| Maintainability and operation | CI exercises the selected M1 workflow's contracts and critical flows. Name component and operating owners; test an independent maintenance action and document recovery and cleanup. | Extend automated coverage and operating procedures to the release matrix, packaging, distribution and lifecycle-policy baseline. |
+| Accessibility and usability | Exercise the selected CLI and editor journey with keyboard access, clear errors and a complete headless path. Record accessibility issues against explicit M1 acceptance criteria. | Complete the accessibility and globalization qualification applicable to supported release clients and platforms. |
 
-M1 gate evidence is scoped to the proof environment and supported proof actions.
+M1 gate evidence is scoped to the selected M1 environment and supported M1 actions.
 It does not establish full acceptance of every customer requirement. In
 particular, demonstrating control-plane access does not deliver every
 headless-authentication integration, and durable setup does not prove
@@ -232,8 +238,10 @@ the need for integrated acceptance; it does not select a service topology.
 Keep the traceable links in the artifacts that own the detail: this map links
 milestone scope to specs; specs cite source behavior and applicable decisions;
 designs and implementation work link back to those specs; PRs and acceptance
-records provide evidence. Use descriptive headings and links, not a second set
-of requirement IDs or a duplicate implementation tracker.
+records provide evidence. Use the source requirement identifiers, descriptive
+headings and direct links; do not invent a second set of requirement IDs or a
+duplicate implementation tracker. Keep source identifiers and row anchors
+stable when rows move; do not renumber or reuse them.
 
 ## Ownership and maintenance
 
