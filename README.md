@@ -13,7 +13,7 @@ simulated data and do not provision Azure resources.
 
 The [roadmap proposal in PR #11](https://github.com/microsoft/Tuxlet/pull/11)
 describes a staged delivery approach and milestone acceptance criteria. It is
-under review, not a statement of available functionality or a release commitment.
+under review.
 Read each design and ADR's status before treating it as an accepted decision.
 
 ## Start here
@@ -21,7 +21,6 @@ Read each design and ADR's status before treating it as an accepted decision.
 - **Understand the proposed system:** read the
   [architecture overview](docs/internal/tuxlet-architecture.md) and
   [client architecture proposal](docs/internal/tuxlet-client-architecture-proposal.md).
-  These are design inputs, not evidence of implemented behavior.
 - **Explore the developer experience:** choose a [demo](demos/README.md).
   Each demo has its own setup and run instructions; there is no product-wide
   installation procedure yet.
@@ -44,6 +43,10 @@ and acceptance scenarios engineers implement.
    slices and dependency-linked Issue drafts from the approved scope.
 4. After authorization, publish the work items and implement the selected work.
    PRs link to the relevant spec requirements and provide completion evidence.
+
+**M1 workflow experiments:** during Milestone 1 (M1), engineers will trial
+alternative spec-driven development (SDD) frameworks alongside the current
+workflow. Findings will inform proposed workflow changes for review.
 
 Keep requirements and decisions distinct from implementation choices. Record
 durable architectural choices in [ADRs](docs/adr/README.md); use
