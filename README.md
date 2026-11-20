@@ -46,7 +46,11 @@ and acceptance scenarios engineers implement.
 
 **M1 workflow experiments:** during Milestone 1 (M1), engineers will trial
 alternative spec-driven development (SDD) frameworks alongside the current
-workflow. Findings will inform proposed workflow changes for review.
+workflow. Findings will inform proposed workflow changes for review. The first
+trial applies [GitHub Spec Kit](https://github.com/github/spec-kit) to the M1
+In-sub Service only; see the
+[pilot scope](.github/copilot-instructions.md#spec-kit-pilot-milestone-1-in-sub-service-only)
+and its [constitution](.specify/memory/constitution.md).
 
 Keep requirements and decisions distinct from implementation choices. Record
 durable architectural choices in [ADRs](docs/adr/README.md); use

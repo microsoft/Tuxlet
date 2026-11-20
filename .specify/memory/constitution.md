@@ -131,11 +131,16 @@ that can be reproduced.
   `spec-to-work`). The pilot ends at the Milestone 1 exit decision, when the team records
   whether to adopt, adapt or drop Spec Kit.
 - **Confidential inputs.** Internal documents such as customer requirements MAY inform specs
-  but MUST be cited by requirement ID only; their text, people's names and customer
-  identities are never committed.
-- **Work items.** Epics and features are tracked in ADO; PBI- and task-level work as GitHub
-  Issues with the `spec-work` label. Drafting does not authorize publishing Issues or PRs,
-  implementation, or cloud operations.
+  and MAY be cited by requirement ID for traceability. Their text, people's names and customer
+  identities are never committed, and every spec MUST state the required behavior in full
+  without requiring readers to access the confidential source.
+- **Work items.** Objectives, epics, features and PBIs are tracked in Azure DevOps per
+  `docs/internal/work-tracking.md`. Within the Spec Kit pilot, `tasks.md` is authoritative for
+  task breakdown and task status; `/speckit-implement` marks tasks complete there. Each user
+  story or phase in `tasks.md` has one GitHub Issue, labelled `spec-work`, that links to its
+  `tasks.md` section without copying it and closes through its PRs; PBIs link those Issues.
+  Individual tasks are not mirrored into Issues. Drafting does not authorize publishing
+  Issues or PRs, implementation, or cloud operations.
 - **Pull requests.** PRs MUST link the requirement headings they satisfy and report supporting
   evidence and remaining gaps.
 - **Conflicts.** Conflicts between sources MUST be surfaced to a human, never silently resolved.

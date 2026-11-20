@@ -86,6 +86,10 @@ and implementation plan without replacing or overriding them. For a small,
 well-understood change that does not need separate artifacts, the Issue can
 contain its behavioral scope and delivery plan.
 
+During the Milestone 1 Spec Kit pilot, `tasks.md` holds task-level breakdown and
+status for the pilot capability, and each user story or phase has one Issue. See
+the [pilot scope](../../.github/copilot-instructions.md#spec-kit-pilot-milestone-1-in-sub-service-only).
+
 ## Work item hierarchy
 
 ```text

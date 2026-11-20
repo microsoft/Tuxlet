@@ -47,6 +47,9 @@ For that capability only:
   on it, or rename, renumber or move pilot artifacts.
 - Do not use `/speckit-*` commands for any other capability.
 - Change `.specify/` and pilot artifacts only through the pilot's human review gates.
+- `tasks.md` owns task breakdown and status. Track each user story or phase with
+  one `spec-work` GitHub Issue that links to its `tasks.md` section; do not mirror
+  individual tasks into Issues.
 
 The pilot ends at the Milestone 1 exit decision.
 
