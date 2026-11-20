@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "recipes": [{
+    "id": "ubuntu-dev",
+    "displayName": "Ubuntu 24.04 LTS",
+    "description": "Public Ubuntu server; RDP desktop setup is a separate explicit action.",
+    "defaultSize": "Standard_D8as_v5",
+    "sizes": ["Standard_D8as_v5", "Standard_D16as_v5", "Standard_D32as_v5"],
+    "regions": ["eastus", "westus3", "northeurope"],
+    "image": {
+      "publisher": "Canonical",
+      "offer": "ubuntu-24_04-lts",
+      "sku": "server",
+      "version": "latest"
+    }
+  }]
+}

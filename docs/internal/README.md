@@ -4,6 +4,11 @@ This folder holds human-oriented designs, exploration, and informal team notes.
 These documents do not need to follow a specification template. Feel free to
 make subfolders.
 
+Project guidance:
+
+- [Work tracking](work-tracking.md): proposed division of planning between
+  Azure DevOps and GitHub.
+
 Record durable architectural choices in [docs/adr](../adr/README.md).
 AI-maintained, human-reviewed behavioral contracts live in
 [docs/specs](../specs/README.md); optional implementation plans live in

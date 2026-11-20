@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/tuxlet-core", "crates/tux"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+# `deny`, not `forbid`, so a single audited Windows FFI call can opt in with `allow`.
+unsafe_code = "deny"
+
+[profile.release]
+lto = "thin"
+strip = true

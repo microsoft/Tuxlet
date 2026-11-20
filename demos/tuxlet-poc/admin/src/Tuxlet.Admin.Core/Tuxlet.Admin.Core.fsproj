@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>Tuxlet.Admin.Core</AssemblyName>
+    <RootNamespace>Tuxlet.Admin</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Deployment.fs" />
+    <Compile Include="Claims.fs" />
+    <Compile Include="Ports.fs" />
+    <Compile Include="Json.fs" />
+    <Compile Include="Tags.fs" />
+    <Compile Include="Policy.fs" />
+    <Compile Include="Inventory.fs" />
+    <Compile Include="ArmPaths.fs" />
+    <Compile Include="ArmQueries.fs" />
+    <Compile Include="Authentication.fs" />
+    <Compile Include="VmLimits.fs" />
+    <Compile Include="AptMaintenance.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tuxlet.Admin.Core.Test.Small" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FsToolkit.ErrorHandling" />
+  </ItemGroup>
+
+</Project>
