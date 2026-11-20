@@ -84,7 +84,11 @@ You **MUST** consider the user input before proceeding (if not empty).
 
 ## Execution Steps
 
-1. **Setup**: Run `.specify/scripts/powershell/check-prerequisites.ps1 -Json -Template checklist-template` from repo root and parse JSON for FEATURE_DIR, AVAILABLE_DOCS list, and TEMPLATE_CONTENT.
+1. **Setup**:
+   - Run `.specify/scripts/powershell/check-prerequisites.ps1 -Json -PathsOnly` from repo root and parse FEATURE_DIR and FEATURE_SPEC.
+   - Require FEATURE_SPEC to exist; otherwise stop and ask the user to run `/speckit-specify` first.
+   - Run `.specify/scripts/powershell/resolve-template.ps1 checklist-template -Json` and parse TEMPLATE_CONTENT. Stop and report any template-resolution error.
+   - Build AVAILABLE_DOCS from the documents present under FEATURE_DIR; plan.md and tasks.md are optional.
    - All file paths must be absolute.
    - For single quotes in args like "I'm Groot", use escape syntax: e.g 'I'\''m Groot' (or double-quote if possible: "I'm Groot").
 
