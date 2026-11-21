@@ -54,7 +54,7 @@ Use numbered lists with action verbs:
 ## Put the action first when useful
 
 **Before:** "After reviewing logs, checking config, and ensuring dependencies, you can start the build."  
-**After:** "Review logs, check configuration and dependencies, then start the build."
+**After:** "You can start the build after reviewing logs, checking configuration, and ensuring dependencies."
 
 ## Clear Headings
 

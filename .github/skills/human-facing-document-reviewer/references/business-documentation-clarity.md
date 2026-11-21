@@ -32,7 +32,7 @@ a metric.
 Remove words that stretch sentences without adding meaning. Keep qualifications
 when they reflect genuine uncertainty or an unresolved decision.
 
-- "Due to the fact that we faced unexpected hurdles" -> "Delayed by [established cause]"
+- "Due to the fact that we faced unexpected hurdles" -> "Because we faced unexpected hurdles"
 - Avoid vague phrases such as "leverage synergies" and "moving forward."
 
 ## Scannable Alignment Structures
@@ -48,4 +48,4 @@ when they reflect genuine uncertainty or an unresolved decision.
 **After:** "The engineering leadership committee determined that the ADO migration will require further funding."
 
 **Before:** "In order for us to scale effectively to meet new hire needs, documentation updates are being prioritised."  
-**After:** "Documentation updates are a priority for onboarding."
+**After:** "Documentation updates are being prioritised so we can scale effectively to meet new hires' needs."
