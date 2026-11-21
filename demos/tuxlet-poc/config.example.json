@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "tenantId": "00000000-0000-0000-0000-000000000001",
+  "subscriptionId": "00000000-0000-0000-0000-000000000002",
+  "region": "northeurope",
+  "bootstrapResourceGroup": "tuxlet-core",
+  "sharedResourceGroup": "tuxlet-shared",
+  "virtualNetwork": "tuxlet-vnet",
+  "subnet": "developers",
+  "bastion": "tuxlet-bastion",
+  "sshUser": "tuxlet",
+  "standalone": false,
+  "admin": null,
+  "enterprise": {}
+}

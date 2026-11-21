@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Tuxlet.Admin.Core/Tuxlet.Admin.Core.fsproj" />
+    <Project Path="src/Tuxlet.Admin/Tuxlet.Admin.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Tuxlet.Admin.Core.Test.Small/Tuxlet.Admin.Core.Test.Small.fsproj" />
+    <Project Path="tests/Tuxlet.Admin.Test.Small/Tuxlet.Admin.Test.Small.csproj" />
+  </Folder>
+</Solution>

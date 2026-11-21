@@ -1,6 +1,10 @@
 # Customer requirement coverage
 
-This document maps customer outcomes to milestone scope and acceptance gates.
+This document proposes customer-outcome coverage, milestone scope and acceptance
+gates. Merging it publishes the proposal; it does not approve the affected
+milestone commitments. Those commitments remain pending an explicit
+reconciliation decision updating the relevant milestone exit criteria.
+
 M1 demonstrates working baseline controls for a selected workflow. M2 extends
 coverage and supplies the evidence required for production use. M3 preserves
 those outcomes through migration and transition; M4 qualifies customer-owned
@@ -11,11 +15,9 @@ engineers. They work with requirement owners to prepare the M1 behavioral specs,
 identify contributing components and services, and define acceptance evidence.
 Resolve only the decisions that block the selected scope.
 
-Outcome names and descriptions are generalized; they do not reproduce the
-source requirements in full. The `CR-01` through `CR-25` labels retain the
-identifiers from the source requirements document; they are not a new
-numbering scheme. Reference a row by its source identifier, descriptive name
-and direct link, for example [CR-01 - Full Linux development VMs](#cr-01).
+The `CR-01` through `CR-25` labels identify the generalized customer outcomes
+in this map. Reference a row by its identifier, descriptive name and direct
+link, for example [CR-01 - Full Linux development VMs](#cr-01).
 
 ## How to read the map
 
@@ -45,8 +47,8 @@ The following markers identify limits or unresolved scope:
   an explicit selection and qualification.
 - **--:** no separate capability increment proposed in that milestone.
 
-Use this map for milestone coverage and the source requirements for complete
-customer outcomes. Support claims apply to the configurations, environments
+Use this map for proposed milestone coverage; behavioral specs define the
+detailed customer outcomes. Support claims apply to the configurations, environments
 and features explicitly qualified by the relevant specs and acceptance evidence.
 
 Evaluate these related outcomes separately:
@@ -107,7 +109,7 @@ unless a concrete dependency is identified.
 | Customer deployment, administration and policy scope | Affected M4 specs and qualification; any earlier architectural dependency. | Placement at M1 exit; settle an earlier dependency before its affected design/build work. | Requirement owners, milestone lead and affected capability/control owners. |
 | Optional capabilities and evaluation-only features | Only the capability being considered and demonstrated dependencies. | Before committing delivery scope; no implied milestone commitment. | Requirement owners and the responsible engineering lead. |
 
-Do not silently remove an unresolved source outcome or describe it as delivered.
+Do not silently remove an unresolved customer outcome or describe it as delivered.
 Record an approved scope change, an explicit deferral, or a pending decision.
 
 ## Acceptance and release gates
@@ -137,11 +139,15 @@ editorial changes to PR #11:
 - Explicit M1 acceptance checks for asset trust, measurement,
   accessibility and operating recovery.
 
-The milestone engineering lead reviews feasibility and dependencies with the
-affected owners before these criteria become the accepted M1 baseline.
-Reconcile each item with the corresponding milestone exit criteria in the
-same reviewed change. Do not infer that the existing roadmap already includes
-these commitments.
+These additions remain proposed, not accepted M1 commitments. The milestone
+engineering lead reviews feasibility and dependencies with the affected owners
+and obtains an explicit reconciliation decision updating the corresponding
+milestone exit criteria before the affected scope is accepted or dependent
+implementation begins. That decision can be made in a separate reviewed change;
+it is not a prerequisite for publishing this proposal. Record its link under
+[Decision and evidence references](#decision-and-evidence-references) and update
+this map to reflect the decision. Do not infer that the existing roadmap already
+includes these commitments.
 
 ### Gate evidence by milestone
 
@@ -195,7 +201,7 @@ specific to that new operating environment.
 
 ## From milestone scope to implementation
 
-This map establishes which customer outcomes each milestone must demonstrate.
+This map proposes which customer outcomes each milestone should demonstrate.
 The next step is to translate those portions into reviewed behavioral specs,
 connect them to the architecture and design, and break the approved work into
 implementation slices.
@@ -236,11 +242,11 @@ behavior, durable operation state, execution and diagnostics. This illustrates
 the need for integrated acceptance; it does not select a service topology.
 
 Keep the traceable links in the artifacts that own the detail: this map links
-milestone scope to specs; specs cite source behavior and applicable decisions;
+milestone scope to specs; specs cite the covered behavior and applicable decisions;
 designs and implementation work link back to those specs; PRs and acceptance
-records provide evidence. Use the source requirement identifiers, descriptive
+records provide evidence. Use the customer-outcome identifiers, descriptive
 headings and direct links; do not invent a second set of requirement IDs or a
-duplicate implementation tracker. Keep source identifiers and row anchors
+duplicate implementation tracker. Keep identifiers and row anchors
 stable when rows move; do not renumber or reuse them.
 
 ## Ownership and maintenance
@@ -271,8 +277,14 @@ this map into the repository.
 Roadmap baseline: PR #11, commit
 `37c57406bb705f5ace42085f5483d57c256b1666`.
 
-The reviewed pull request merged into the default branch records approval of
-this map's scope and sequencing; working-branch commits do not. Capability specs
-retain their own approval requirements. Milestone acceptance records link the
-actual gate evidence and decision; neither merging this document nor merging
-product code is evidence that a milestone has passed.
+**Reconciliation decision: pending.** The milestone engineering lead and affected
+owners must reconcile the proposed commitments with the relevant milestone exit
+criteria before accepting the affected scope. Record the eventual decision link
+here, including the updated criteria and any approved changes or deferrals. No
+reconciliation decision is recorded by this proposal.
+
+Merging this document publishes the proposal for review and planning; it does
+not approve unreconciled scope or sequencing. Capability specs retain their own
+approval requirements. Milestone acceptance records link the actual gate
+evidence and decision; neither merging this document nor merging product code
+is evidence that a milestone has passed.

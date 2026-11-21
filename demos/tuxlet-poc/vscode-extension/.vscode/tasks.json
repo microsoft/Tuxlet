@@ -1,0 +1,28 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "type": "npm",
+      "script": "build:cli",
+      "label": "npm: build:cli",
+      "detail": "Build the Rust tux binary (target/release/tux)",
+      "problemMatcher": "$rustc"
+    },
+    {
+      "type": "npm",
+      "script": "build",
+      "label": "npm: build",
+      "problemMatcher": "$tsc",
+      "group": "build"
+    },
+    {
+      "label": "build: tux and extension",
+      "dependsOn": [
+        "npm: build:cli",
+        "npm: build"
+      ],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    }
+  ]
+}
