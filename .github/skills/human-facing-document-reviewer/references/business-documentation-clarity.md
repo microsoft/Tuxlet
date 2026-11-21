@@ -45,7 +45,7 @@ when they reflect genuine uncertainty or an unresolved decision.
 ## Active Structural Case Examples
 
 **Before:** "A determination was reached by the engineering leadership committee that further funding for the ADO migration will be required."  
-**After:** "Engineering leadership needs additional funding to complete the ADO migration."
+**After:** "The engineering leadership committee determined that the ADO migration will require further funding."
 
 **Before:** "In order for us to scale effectively to meet new hire needs, documentation updates are being prioritised."  
 **After:** "Documentation updates are a priority for onboarding."
