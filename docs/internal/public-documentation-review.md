@@ -52,17 +52,8 @@ through a short-lived Actions token. An administrator must verify that the
 organization and this repository are eligible and enabled. Organization
 membership alone is not proof of access.
 
-If that path is unavailable and PAT-based automation is approved:
-
-1. Remove `copilot-requests: write` from the source.
-2. Create an approved fine-grained PAT with account permission **Copilot
-   Requests: Read** and an owner with the required Copilot access.
-3. Save it as repository Actions secret `COPILOT_GITHUB_TOKEN`.
-4. Recompile the workflow.
-
-Record token ownership, expiry, and rotation outside this public-ready
-repository. Never commit the token. These paths are alternatives: with
-`copilot-requests: write`, gh-aw ignores `COPILOT_GITHUB_TOKEN` for inference.
+Do not use a personal access token for this pilot. If Actions-token inference
+is unavailable, leave the reviewer disabled and use human review.
 See the [gh-aw authentication reference](https://github.github.com/gh-aw/reference/auth/).
 
 ## Understand the fork-PR boundary
