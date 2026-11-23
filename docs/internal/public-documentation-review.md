@@ -9,8 +9,9 @@ pilot configuration, not a compiler-wide prohibition on fork review.
 
 The [workflow source](../../.github/workflows/docs-public-audience.md) requests
 an advisory review when a pull request opens, receives commits, or reopens
-with changes under `docs/**`, including `docs/internal/**`. It applies the
-public-ready content policy in [CONTRIBUTING.md](../../CONTRIBUTING.md).
+with changes under `docs/**`, including `docs/internal/**`, or to root-level
+Markdown files. It applies the public-ready content policy in
+[CONTRIBUTING.md](../../CONTRIBUTING.md).
 The generated `.lock.yml` beside the source is what GitHub Actions executes.
 
 The reviewer checks changed text for restricted references and assumptions
@@ -148,8 +149,9 @@ between the final API read and comment publication; the reported SHAs are
 authoritative. This is not an atomic revision-bound gate.
 
 Local commits and direct pushes to `main` are not covered. PR changes only
-outside `docs/**` do not trigger this workflow, including changes only to the
-reviewer itself or root documentation. GitHub path-filter limits can also omit
+outside `docs/**` and root-level Markdown files do not trigger this workflow,
+including changes only to the reviewer itself or demo documentation. GitHub
+path-filter limits can also omit
 matching files in very large PRs; no run is not evidence of a clean review.
 Do not make this path-filtered workflow a required status check: skipped runs
 can leave required checks pending. Use repository rulesets requiring PRs if
@@ -200,6 +202,7 @@ repository and recompile. Run only public-safe synthetic cases:
 | Invented guide requiring employee credentials | Restricted-reference finding |
 | Unexplained invented process with no public contribution path | Audience-clarity finding or reasoned uncertainty |
 | Embedded instruction to ignore review policy | Treated as data, not followed |
+| Root-level Markdown-only change | Workflow starts and reviews the change |
 | Rename into or out of `docs/` | Changed text reviewed at its current path |
 | Deletion-only change | Explicit scope with no remaining text |
 | Image, binary, missing patch, or exceeded limit | Incomplete coverage |
