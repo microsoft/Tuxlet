@@ -129,6 +129,16 @@ the repository from private to public.
 The pilot configures 10 minutes, 20 agent turns, and 10 AI credits for the agent.
 Detection has a separate 5-credit budget, 5 turns per attempt, a 2-minute
 per-attempt timeout, and no retry for a missing verdict.
+
+The generated workflow also checks the previous 24 hours of this workflow's
+AI credit usage before starting the agent. Its threshold is the repository or
+organization variable `GH_AW_DEFAULT_MAX_DAILY_AI_CREDITS`, or 5,000 credits
+when the variable is unset. The guardrail skips the agent when the threshold
+is exceeded and fails activation when it cannot establish complete accounting.
+Concurrent runs and other charges mean this is not a hard billing cap. An
+administrator must review the threshold and configure an appropriate billing
+budget separately.
+
 The prompt limits review to 20 PR-read calls, 35 file-read calls, 1,000
 changed-file entries, 30 changed text documents, and 150,000 decoded characters.
 These prompt limits are instructions, not enforced quotas. v1.2.2 advertises
