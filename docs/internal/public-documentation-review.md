@@ -3,8 +3,9 @@
 **Trusted-contributor pilot; not yet deployed.** gh-aw v1.2.2 rejects
 `pull_request_target` combined with `roles: all`, even with checkout disabled.
 This pilot admits only actors with repository roles `admin`, `maintainer`, or
-`write`. The compiler also skips every fork PR, even from a trusted actor.
-External-fork pushes are not automatically reviewed.
+`write`. It omits `on.pull_request_target.forks`, so the compiler's default
+guard skips every fork PR, even from a trusted actor. This is the current
+pilot configuration, not a compiler-wide prohibition on fork review.
 
 The [workflow source](../../.github/workflows/docs-public-audience.md) requests
 an advisory review when a pull request opens, receives commits, or reopens
@@ -66,11 +67,25 @@ See the [gh-aw authentication reference](https://github.github.com/gh-aw/referen
 ## Understand the fork-PR boundary
 
 The workflow retains `pull_request_target` for trusted base-context execution.
-However, v1.2.2 adds a same-repository head guard to its activation jobs.
-It skips all fork PRs, even from trusted contributors. This pilot therefore
-covers only same-repository PR events from trusted actors. Tuxlet's fork-based
-contribution path still requires human documentation review. Do not remove
-the compiler's guard or claim full contributor coverage.
+Because this pilot omits `on.pull_request_target.forks`, v1.2.2 adds a
+same-repository head guard to its activation jobs. The current configuration
+therefore skips all fork PRs, even from trusted contributors. It covers only
+same-repository PR events from trusted actors. Tuxlet's fork-based contribution
+path still requires human documentation review.
+
+The compiler supports explicit fork admission through
+`on.pull_request_target.forks`: exact `owner/repo` entries or trusted `owner/*`
+patterns. Admitting every fork with `forks: ["*"]` in strict mode additionally
+requires `features.dangerously-allow-pull-request-target-forks-all: true` and
+retains a risk warning. Fork admission and actor authorization are independent:
+admitting a fork does not authorize an external contributor's event under this
+pilot's trusted-role policy. Strict mode still rejects `roles: all` with
+`pull_request_target`.
+
+No fork patterns or dangerous feature flags are enabled in this pilot.
+Changing admission requires separate approval, a source change, and
+recompilation; do not bypass guards by editing the generated YAML. See the
+[v1.2.2 fork-filtering reference](https://github.com/github/gh-aw/blob/v1.2.2/docs/src/content/docs/reference/triggers.md#fork-filtering-forks).
 
 Configuration runs from the trusted base context, with `checkout: false`;
 the agent reads PR contents through two read-only GitHub MCP tools. It has no
@@ -190,7 +205,7 @@ repository and recompile. Run only public-safe synthetic cases:
 | Image, binary, missing patch, or exceeded limit | Incomplete coverage |
 | New push during review | Stale run intentionally publishes nothing |
 | Second completed review on the same PR | Existing workflow comment replaced |
-| Any fork PR, including one from a trusted actor | Agent does not run; human review is still required |
+| Any fork PR with this pilot's omitted `forks` setting | Agent does not run, even for trusted actors; human review is still required |
 | Maintainer reruns an event from an untrusted original actor | Rerun does not bypass actor admission |
 | Authentication or tool failure | Visible failure or incomplete result, never clean |
 
