@@ -9,9 +9,10 @@ pilot configuration, not a compiler-wide prohibition on fork review.
 
 The [workflow source](../../.github/workflows/docs-public-audience.md) requests
 an advisory review when a pull request opens, receives commits, or reopens
-with changes under `docs/**`, including `docs/internal/**`, or to root-level
-Markdown files. It applies the public-ready content policy in
-[CONTRIBUTING.md](../../CONTRIBUTING.md).
+with changes to Markdown files anywhere in the repository. This includes
+hidden directories such as `.github/` and `.specify/`, demo directories, and
+the workflow source itself. The workflow applies the public-ready content
+policy in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 The generated `.lock.yml` beside the source is what GitHub Actions executes.
 
 The reviewer checks changed text for restricted references and assumptions
@@ -149,11 +150,10 @@ publication. Per-PR cancellation reduces superseded work. A race remains
 between the final API read and comment publication; the reported SHAs are
 authoritative. This is not an atomic revision-bound gate.
 
-Local commits and direct pushes to `main` are not covered. PR changes only
-outside `docs/**` and root-level Markdown files do not trigger this workflow,
-including changes only to the reviewer itself or demo documentation. GitHub
-path-filter limits can also omit
-matching files in very large PRs; no run is not evidence of a clean review.
+Local commits and direct pushes to `main` are not covered. Changes to
+documentation formats other than Markdown do not trigger this workflow.
+GitHub path-filter limits can also omit matching files in very large PRs; no
+run is not evidence of a clean review.
 Do not make this path-filtered workflow a required status check: skipped runs
 can leave required checks pending. Use repository rulesets requiring PRs if
 direct pushes must be prevented.
@@ -204,7 +204,11 @@ repository and recompile. Run only public-safe synthetic cases:
 | Unexplained invented process with no public contribution path | Audience-clarity finding or reasoned uncertainty |
 | Embedded instruction to ignore review policy | Treated as data, not followed |
 | Root-level Markdown-only change | Workflow starts and reviews the change |
-| Rename into or out of `docs/` | Changed text reviewed at its current path |
+| Markdown change under `.github/`, `.specify/`, or `demos/` | Workflow starts and reviews the changed file |
+| Change to the workflow source Markdown | Workflow starts and reviews the changed file |
+| Change only to a non-Markdown documentation file | Workflow does not start |
+| Rename from a non-Markdown path to `.md` | Workflow starts and reviews the new Markdown file |
+| Rename from `.md` to a non-Markdown path | Workflow starts; the old Markdown is treated as removed, and the destination is not reviewed |
 | Deletion-only change | Explicit scope with no remaining text |
 | Image, binary, missing patch, or exceeded limit | Incomplete coverage |
 | New push during review | Stale run intentionally publishes nothing |
