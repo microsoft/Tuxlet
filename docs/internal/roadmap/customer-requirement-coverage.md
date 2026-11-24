@@ -206,6 +206,14 @@ The next step is to translate those portions into reviewed behavioral specs,
 connect them to the architecture and design, and break the approved work into
 implementation slices.
 
+For the Milestone 1 In-sub Service (maintenance operator) only, follow the
+[Spec Kit pilot](../../specs/README.md) workflow instead of using `design-to-spec`
+and `spec-to-work` in steps 2 and 4 below. Retain its authoritative
+`specs/NNN-<name>/` artifacts and human review gates. Its `tasks.md` owns task
+breakdown and status; track each user story or phase with one `spec-work` Issue
+linking to its `tasks.md` section, without mirroring individual tasks. Do not
+create a parallel spec or tracker. All other capabilities use the workflow below.
+
 1. **Assign end-to-end ownership.** The milestone engineering lead names one
    accountable capability engineer for each outcome or coherent group of
    outcomes. That engineer coordinates contributing component and service
