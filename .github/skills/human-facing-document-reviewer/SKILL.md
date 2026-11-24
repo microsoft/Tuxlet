@@ -167,6 +167,46 @@ Confirm the material:
 
 ## Check readability and scanability
 
+### Apply STE-informed language checks
+
+Use a lightweight adaptation of ASD-STE100 Simplified Technical English (STE)
+for technical explanations, procedures, and safety-related guidance. For other
+documents, use the checks that help the reader's task without forcing a manual's
+tone. This pass does not change the selected review mode or authorize edits.
+
+The [official STE overview](https://www.asd-ste100.org/about_STE.html) describes
+both writing rules and a controlled dictionary, including domain terminology.
+The checks below are a practical selection, not the full standard or a
+dictionary check. Do not claim STE compliance, certification, or a percentage
+score. Treat requests such as "80% STE" as a style preference, not a measured
+target. Use the official standard, not blog summaries, for formal requirements.
+If formal conformance is requested, report any unavailable standard or checks.
+
+- Use familiar, concrete words with one clear meaning in context. Keep one
+  term for each concept; do not vary terms only for style.
+- Keep necessary domain terms and define unfamiliar ones for the intended
+  reader. Do not guess whether a word is in the STE dictionary.
+- Prefer one main idea per sentence. Use about 20 words for instructions and
+  25 for descriptive sentences as review signals, not pass/fail limits.
+  Split a sentence only when the result is clearer and preserves its logic.
+- In procedures, give one action per step, with an imperative verb. Put
+  prerequisites, conditions, and warnings before the action they govern.
+- Name the actor when responsibility matters. Use explicit nouns when pronouns
+  could refer to more than one thing.
+- Remove filler, idioms, and promotional language when they obscure meaning.
+  Keep articles and connecting words that make relationships clear.
+
+Technical accuracy and applicable publication requirements take precedence.
+Preserve permissions, obligations, uncertainty, and proposal-versus-approved
+status. Do not mechanically replace "may," "might," or "should," ban all passive
+voice, or simplify away a condition to shorten a sentence.
+Keep commands, code, identifiers, paths, exact UI labels, quotations, and
+required legal text unchanged unless their revision is explicitly authorized.
+Report a language issue only when it affects the reader, not merely because
+a sentence exceeds a target or uses a particular word form.
+
+### Make the document easy to scan
+
 - Break up paragraphs when they bury an action, decision, or important
   qualification. Use steps for procedures and tables for comparisons when
   those formats help the reader.

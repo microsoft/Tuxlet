@@ -51,10 +51,31 @@ Use numbered lists with action verbs:
 - "End result" -> "Result"
 - "Future plans" -> "Plans"
 
-## Put the action first when useful
+## Put conditions before actions
 
-**Before:** "After reviewing logs, checking config, and ensuring dependencies, you can start the build."  
-**After:** "You can start the build after reviewing logs, checking configuration, and ensuring dependencies."
+State a prerequisite or condition before the instruction it controls. Do not
+move it after an action merely to lead with a verb. Use separate steps for
+actions that require separate checks.
+
+**Before:** "Restart the service if the health check fails."
+
+**After:** "If the health check fails, restart the service."
+
+Keep a warning before the hazardous action. Keep its consequence and required
+precaution; a shorter instruction is not better if the reader acts too soon.
+
+## Keep terms and references unambiguous
+
+Use the document's established technical term, even when a shorter synonym
+exists. Define unfamiliar terms rather than replacing precise names with
+broader words.
+
+**Before:** "The client sends a request to the service. It retries after a timeout."
+
+**After, if the client retries:** "The client sends a request to the service. The client retries after a timeout."
+
+If the source does not establish which component retries, flag the ambiguity.
+Do not choose an actor to make the sentence active or shorter.
 
 ## Clear Headings
 
