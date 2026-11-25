@@ -274,3 +274,94 @@ Notes on how well each step worked, written to inform the M1 pilot's adopt/adapt
   - **Hourly runbook failures.** While the plan is untrusted, the runbook throws every hour,
     even outside the window. Decide whether that's the intended alerting.
   - **Progress-marker rows** stay in the run partition. Decide whether to keep or clean them.
+
+### `/speckit-implement` — US3 + US4 + US5
+
+- Scope: T032–T045. All 14 tasks are marked `[X]`; none was skipped. This replaces the three
+  placeholders from the previous batch: the intermediate `rebootRequired` outcome, the
+  `NotImplementedException` adapter stubs, and US1's snapshot-only power state.
+- Validation:
+  - `pwsh -NoProfile -File src\insub-maintenance\tests\Invoke-Tests.ps1`: 227 passed, 0 failed,
+    0 skipped. That total includes 13 tests from the parallel agent's `Infra.Tests.ps1`, so
+    this batch's suites contribute 214 (baseline 129).
+  - `Invoke-ScriptAnalyzer -Path src\insub-maintenance -Recurse -Settings
+    src\insub-maintenance\PSScriptAnalyzerSettings.psd1`: 0 findings.
+  - Nothing touched Azure. The new Azure adapter methods are tested offline only, with
+    stubbed Az cmdlets and mocked job cmdlets.
+  - The session-check script is tested under WSL bash with stubbed `who` and `loginctl`.
+    Tests assert that its output never contains a user name or a command.
+- Deviations:
+  1. **`Sleep(seconds)` is part of the adapter contract.** The 30-second power-state polls go
+     through the adapter, so tests advance the fake clock without waiting. The boundary test
+     now forbids `Start-Sleep` outside `Private/Adapters`.
+  2. **A live power-state check runs before install.** This replaces the US1 snapshot.
+     - `deleted` (ItemNotFound) → `skipped` with reason `notRunning:deleted`, stage
+       `eligibility`.
+     - Any other read error → `failed` / `eligibility`, reason `observed state: unknown`.
+     - After install, a non-running state → `failed` / `install`. An `unknown` state
+       proceeds to assessment.
+  3. **A held reboot at a later run skips the install.** This applies when the
+     pre-assessment shows `RebootPending` with no in-scope updates pending (data-model "Held
+     reboot at a later run"). That run's action is `rebootOnly` on restart, or `none` while
+     the reboot is still held.
+  4. **`rebootHeld` uses action `patch`**, because the updates were applied and only the
+     reboot is withheld. It is `none` when the install was skipped.
+  5. **Restart outcomes:**
+     - A `RestartVm` error → `failed` / `reboot` with `rebootStatus=unknown`.
+     - An assessment failure after the reboot → `unverified` with stage `assess`,
+       `rebootStatus=rebooted` and `verification=powerState`.
+     - A reboot still pending after the restart → `failed` / `verify`.
+  6. **`Complete-VmRestart` never restarts the VM.** It only waits, re-assesses and
+     classifies, so T048 resume can reuse it after the `RebootIssuedAt` marker.
+  7. **`Restart-AzVM` is synchronous** (no `-NoWait`). Polling still guards the return to
+     `running`.
+  8. **`RunSessionCheck` returns stdout only**, taken from the `ComponentStatus/StdOut/*`
+     entries. It runs as a job: `Wait-Job -Timeout 60`, then `Stop-Job` and a
+     `TimeoutException`, with `Remove-Job` in a `finally` block.
+  9. **Setup state is case-sensitive.** Only the exact value `ready` passes. Enablement
+     values are trimmed and compared case-insensitively.
+  10. **The FR-008 "never start or stop VMs" check** is a mixed-power-state run plus a static
+      check that the adapter contract exposes no start, stop or create method.
+  11. **Health updates after a trust failure** happen only when the `trust` record is
+      newly created. A repeat tick in the same window doesn't rewrite health.
+  12. **Missed-record fields:**
+      - run ID: `Get-RunId -Start nextDueBy`;
+      - `endedAt`: equal to `startedAt`, which is the detecting run's start;
+      - `statusReason`: `no completed run by <nextDueBy>`.
+      The other plan and trust fields are copied from the detecting run.
+  13. **Reader parameter sets.** The readers take `-AdapterFactory` (the default) or
+      `-Adapter`. Without `-RunId`, the report reads the health row's `lastRunId`. Progress
+      rows are excluded. `Run` falls back to the terminal record when no `run` row exists.
+  14. **Fake extensions.** New options: `Add-FakeFault -Skip N`; `Add-FakeVm` gains
+      `Deleted`, `GraphPowerState`, `InstallMinutes`, `AfterInstall`, `SessionCheckOutput`,
+      `SessionCheckSeconds`, `RestartSeconds` and `RunningAt`; and `Add-ScenarioVm
+      -FakeOptions`.
+  15. **The US1 placeholder test** for `rebootRequired` is replaced by a reboot-success
+      test: `succeeded`, `rebooted`, `patchAndReboot`, and one `RestartVm`.
+  16. **`.gitattributes` pins `*.sh` to LF.** The script is shipped byte-identical as
+      `runbooks/vm-scripts/get-ssh-session-count.sh` and as module content
+      `Tuxlet.Maintenance/VmScripts/get-ssh-session-count.sh`. A test checks that the two
+      copies match.
+  17. **The skipped-run health update** is tested directly through `Update-HealthRow`,
+      because no run writes a `skipped` record until T048.
+- Gaps for a human:
+  - **Deleted-VM reason.** `notRunning:deleted` adds a sub-reason that the data model
+    doesn't list. Confirm it, or choose `notRunning`.
+  - **Power-state read errors.** The spec doesn't say whether a non-NotFound `GetPowerState`
+    error should be `failed` or `skipped`.
+  - **`rebootHeld` action.** Confirm `patch` (or `none` with no install).
+  - **Tag-value case.** Confirm whether setup and enablement tag values are matched case
+    sensitively.
+  - **A broken `loginctl` holds reboots.** When `loginctl` exists but errors, the script exits
+    non-zero, the result is `unknown`, and the reboot is held. That is conservative, but a
+    broken `loginctl` could hold reboots indefinitely.
+  - **Missed runs during a trust failure.** `Test-MissedRun` runs only on the trusted path,
+    so no `missed` record is written while the plan stays untrusted or unavailable.
+    `Get-MaintenanceHealth` still shows `Missed=$true` from `nextDueBy`.
+  - **Reader identity.** `New-AzureAdapter` requires `-OperatorClientId`, even for an
+    administrator who reads with their own Az context. Any value works in that case because
+    connect is skipped. The task list's file note puts T045 in `New-AzureAdapter.ps1`, but
+    T045 itself specifies no adapter change. Decide whether readers need a dedicated
+    construction path.
+  - **Scenario 3 of US5** (access denial) is RBAC and isn't unit-testable. T050 and quickstart
+    live scenario 6 cover it.

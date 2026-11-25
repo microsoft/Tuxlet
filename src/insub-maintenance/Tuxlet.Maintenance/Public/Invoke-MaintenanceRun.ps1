@@ -13,9 +13,12 @@ function Invoke-MaintenanceRun {
         3. No window occurrence: return $null without writing anything.
         4. A completed 'run' row for this run ID: return it without writing anything.
         5. Take the subscription lock; another live job returns $null with no record.
-        6. Insert the 'run' row. If storage is unavailable this throws before any VM work.
+        6. Write one 'missed' record if the health row's nextDueBy passed before this window
+           (Test-MissedRun), then insert the 'run' row. If storage is unavailable this throws
+           before any VM work.
         7. Record skipped VMs, patch eligible VMs one at a time, then complete the run and
            release the lock.
+        The health row is updated after every run-level record write (Update-HealthRow).
     .PARAMETER AdapterFactory
         @{ ModulePath; Command; Arguments }. Each runspace builds its own adapter from it.
     .PARAMETER Config
@@ -91,7 +94,9 @@ function Invoke-MaintenanceRun {
         $runRecord['endedAt'] = $runRecord['startedAt']
         if ($null -ne $start) {
             $runRecord['runId'] = Get-RunId -SubscriptionId $subscriptionId -Start $start
-            $null = Add-TerminalRunRecord -Adapter $adapter -Kind trust -Record $runRecord
+            if ((Add-TerminalRunRecord -Adapter $adapter -Kind trust -Record $runRecord) -eq 'Created') {
+                $null = Update-HealthRow -Adapter $adapter -RunRecord $runRecord -Plan $null
+            }
         }
         return $runRecord
     }
@@ -120,8 +125,14 @@ function Invoke-MaintenanceRun {
     $runRecord['runId'] = $runId
     $runRecord['windowSource'] = $effective['Source']
     $runRecord['windowSettingStatus'] = $effective['SettingStatus']
+    if ((Get-EnablementSetting -Tags $subscriptionTags) -eq 'invalid') {
+        # FR-009: every VM is skipped as disabled:settingInvalid; the run says why.
+        $runRecord['statusReason'] = 'subscription maintenance setting invalid'
+    }
     try {
+        $null = Test-MissedRun -Adapter $adapter -SubscriptionId $subscriptionId -WindowStart $occurrence['Start'] -Record $runRecord -Plan $plan
         $runRow = New-RunRecord -Adapter $adapter -Record $runRecord
+        $null = Update-HealthRow -Adapter $adapter -RunRecord $runRow -Plan $plan
     }
     catch {
         $failure = $_
@@ -174,5 +185,7 @@ function Invoke-MaintenanceRun {
 
     $completed = Complete-RunRecord -Adapter $adapter -RunRecord $runRow
     $null = Exit-RunLock -Adapter $adapter -HolderId $holderId
-    ConvertFrom-TableEntity -Entity $completed
+    $completedRecord = ConvertFrom-TableEntity -Entity $completed
+    $null = Update-HealthRow -Adapter $adapter -RunRecord $completedRecord -Plan $plan
+    $completedRecord
 }

@@ -153,9 +153,6 @@ function New-AzureAdapter {
         Exported so the runbook's -AdapterFactory can name it (tasks.md T028). Connects with the
         operator managed identity only when the session has no Az context. Tokens are fetched per
         request and never stored on the adapter or written to any stream.
-
-        RunSessionCheck, RestartVm and GetPowerState are added with the reboot policy (tasks.md
-        T040); until then they throw NotImplementedException.
     .PARAMETER SubscriptionId
         The subscription this deployment maintains.
     .PARAMETER TableEndpoint
@@ -164,8 +161,6 @@ function New-AzureAdapter {
         The client ID of the operator user-assigned managed identity.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory adapter; connects only when no Az context exists.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Vm', Justification = 'T040 stubs keep the contract signature.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ScriptText', Justification = 'T040 stub keeps the contract signature.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -259,9 +254,51 @@ function New-AzureAdapter {
             ConvertFrom-AzurePatchAssessment -Result (Invoke-AzVMPatchAssessment -ResourceId $resourceId -ErrorAction Stop)
         }
 
-        RunSessionCheck     = { param($Vm, [string]$ScriptText) throw [System.NotImplementedException]::new('RunSessionCheck is added with the reboot policy (T040).') }
-        RestartVm           = { param($Vm) throw [System.NotImplementedException]::new('RestartVm is added with the reboot policy (T040).') }
-        GetPowerState       = { param($Vm) throw [System.NotImplementedException]::new('GetPowerState is added with the reboot policy (T040).') }
+        RunSessionCheck     = {
+            param($Vm, [string]$ScriptText)
+            $resourceId = if ($Vm -is [string]) { $Vm } else { [string]$Vm['Id'] }
+            $job = Invoke-AzVMRunCommand -ResourceId $resourceId -CommandId 'RunShellScript' -ScriptString $ScriptText -AsJob -ErrorAction Stop
+            try {
+                if ($null -eq (Wait-Job -Job $job -Timeout 60)) {
+                    Stop-Job -Job $job
+                    throw [System.TimeoutException]::new('Session check exceeded 60 seconds.')
+                }
+                $result = Receive-Job -Job $job -ErrorAction Stop
+            }
+            finally {
+                Remove-Job -Job $job -Force
+            }
+            # Only standard output is returned; standard error is never read or recorded.
+            @($result.Value | Where-Object { [string]$_.Code -like 'ComponentStatus/StdOut/*' } | ForEach-Object { [string]$_.Message }) -join "`n"
+        }
+
+        RestartVm           = {
+            param($Vm)
+            $resourceId = if ($Vm -is [string]) { $Vm } else { [string]$Vm['Id'] }
+            $null = Restart-AzVM -Id $resourceId -ErrorAction Stop
+        }
+
+        GetPowerState       = {
+            param($Vm)
+            $resourceId = if ($Vm -is [string]) { $Vm } else { [string]$Vm['Id'] }
+            try {
+                $view = Get-AzVM -ResourceId $resourceId -Status -ErrorAction Stop
+            }
+            catch {
+                if ([string]$_.Exception.Message -match 'NotFound|was not found|could not be found') {
+                    throw [System.Management.Automation.ItemNotFoundException]::new("VM '$resourceId' no longer exists.")
+                }
+                throw
+            }
+            $code = @($view.Statuses | Where-Object { [string]$_.Code -like 'PowerState/*' } | ForEach-Object { [string]$_.Code })
+            if ($code.Count -eq 0) { return 'unknown' }
+            $code[0].Substring('PowerState/'.Length)
+        }
+
+        Sleep               = {
+            param([int]$Seconds)
+            Start-Sleep -Seconds $Seconds
+        }
 
         TableGet            = {
             param([string]$Table, [string]$PartitionKey, [string]$RowKey)

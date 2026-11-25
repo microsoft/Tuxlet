@@ -229,16 +229,16 @@ Describe 'US1: scheduled patching with the laptop off' {
         (Get-ScenarioVmResult -State $state)['vm-other'].outcome | Should -Be 'succeeded'
     }
 
-    It 'US1 placeholder: holds a required reboot without restarting the VM' {
+    It 'reboots a VM that needs it once the session check finds no open session (US4 replaces the US1 hold)' {
         $state = New-Us1State -VmCount 0
         Add-ScenarioVm -State $state -Name 'vm-reboot' -PendingPatches @(@{ Name = 'libc6'; Classification = 'Security'; RequiresReboot = $true })
 
         $null = Invoke-ScenarioRun -State $state
 
         $result = (Get-ScenarioVmResult -State $state)['vm-reboot']
-        $result.outcome | Should -Be 'rebootHeld'
-        $result.rebootStatus | Should -Be 'held'
-        $result.sessionState | Should -Be 'unknown'
-        Get-ScenarioMutation -State $state -Method RestartVm, RunSessionCheck | Should -BeNullOrEmpty
+        $result.outcome | Should -Be 'succeeded'
+        $result.rebootStatus | Should -Be 'rebooted'
+        $result.action | Should -Be 'patchAndReboot'
+        @(Get-ScenarioMutation -State $state -Method RestartVm).Count | Should -Be 1
     }
 }

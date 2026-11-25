@@ -134,7 +134,9 @@ function Add-ScenarioVm {
         ),
         [hashtable]$Tags = @{},
         [string]$PowerState = 'running',
-        [hashtable]$ImageReference
+        [hashtable]$ImageReference,
+        # Extra Add-FakeVm parameters, for example @{ SshSessions = 1; RestartSeconds = 90 }.
+        [hashtable]$FakeOptions = @{}
     )
     $allTags = @{ 'tuxlet-owner' = $script:Scenario.OwnerId; 'tuxlet-deployment' = $script:Scenario.DeploymentId; 'tuxlet-setup-state' = 'ready' }
     foreach ($key in $Tags.Keys) { $allTags[$key] = $Tags[$key] }
@@ -146,6 +148,7 @@ function Add-ScenarioVm {
         PendingPatches = $PendingPatches
     }
     if ($ImageReference) { $arguments['ImageReference'] = $ImageReference }
+    foreach ($key in $FakeOptions.Keys) { $arguments[$key] = $FakeOptions[$key] }
     $null = Add-FakeVm @arguments
 }
 

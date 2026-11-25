@@ -3,16 +3,20 @@ function Get-VmEligibility {
     .SYNOPSIS
         Decides whether a VM candidate may be patched (FR-007). The first matching rule wins.
     .DESCRIPTION
-        US1 rules, in order:
+        Rules, in order:
         1. 'disabled': the subscription or VM tag 'tuxlet-maintenance' is 'disabled'.
-        2. 'notRunning': the power state is not 'running'.
-        3. 'unowned': the owner tag is empty, or the deployment tag is not Config.DeploymentId.
-        4. 'ineligible:notTargeted': plan.targets.deploymentIds is present and lacks the VM's
+        2. 'disabled:settingInvalid': that tag has a value other than 'enabled' or 'disabled' at
+           either scope (FR-009 treats it as disabled).
+        3. 'notRunning': the listed power state is not 'running'.
+        4. 'unowned': the owner tag is empty, or the deployment tag is not Config.DeploymentId.
+        5. 'ineligible:notTargeted': plan.targets.deploymentIds is present and lacks the VM's
            deployment.
-        5. 'ineligible:unsupportedOs': no plan.supportedOs entry matches the image reference.
+        6. 'ineligible:unsupportedOs': no plan.supportedOs entry matches the image reference.
+        7. 'ineligible:setupIncomplete': the setup-state tag is not exactly 'ready'.
+        8. 'ineligible:platformAutoPatching': patchMode is 'AutomaticByPlatform' (research R13).
     .PARAMETER Config
-        Administrator settings. Uses DeploymentId, TagOwner and TagDeployment; the tag names
-        default to 'tuxlet-owner' and 'tuxlet-deployment'.
+        Administrator settings. Uses DeploymentId, TagOwner, TagDeployment and TagSetupState; the
+        tag names default to 'tuxlet-owner', 'tuxlet-deployment' and 'tuxlet-setup-state'.
     .OUTPUTS
         @{ Eligible = [bool]; Reason = $null | <skip reason> }
     #>
@@ -37,11 +41,14 @@ function Get-VmEligibility {
     $ownerTag = if ($Config['TagOwner']) { [string]$Config['TagOwner'] } else { 'tuxlet-owner' }
     $deploymentTag = if ($Config['TagDeployment']) { [string]$Config['TagDeployment'] } else { 'tuxlet-deployment' }
 
-    foreach ($scope in $SubscriptionTags, $tags) {
-        $setting = Get-TagValue -Tags $scope -Name 'tuxlet-maintenance'
-        if ($null -ne $setting -and $setting.Trim() -eq 'disabled') {
-            return & $skip 'disabled'
-        }
+    $setupTag = if ($Config['TagSetupState']) { [string]$Config['TagSetupState'] } else { 'tuxlet-setup-state' }
+
+    $settings = @((Get-EnablementSetting -Tags $SubscriptionTags), (Get-EnablementSetting -Tags $tags))
+    if ($settings -contains 'disabled') {
+        return & $skip 'disabled'
+    }
+    if ($settings -contains 'invalid') {
+        return & $skip 'disabled:settingInvalid'
     }
 
     if ([string]$Vm['PowerState'] -ne 'running') {
@@ -75,6 +82,15 @@ function Get-VmEligibility {
     }
     if (-not $supported) {
         return & $skip 'ineligible:unsupportedOs'
+    }
+
+    $setup = Get-TagValue -Tags $tags -Name $setupTag
+    if ($setup -cne 'ready') {
+        return & $skip 'ineligible:setupIncomplete'
+    }
+
+    if ([string]$Vm['PatchMode'] -eq 'AutomaticByPlatform') {
+        return & $skip 'ineligible:platformAutoPatching'
     }
 
     @{ Eligible = $true; Reason = $null }

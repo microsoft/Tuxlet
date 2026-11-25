@@ -8,6 +8,8 @@ function Assert-MaintenanceAdapter {
         PSCustomObject whose members are script methods with these signatures and return shapes:
 
         Now()                       [DateTimeOffset] in UTC.
+        Sleep(seconds)              Waits; the fake advances its clock instead. Used to poll the
+                                    power state after a restart.
         GetIdentity()               [string] principal (object) ID of the acting identity.
         GetSubscriptionTags()       [hashtable] tag name to value (case-insensitive keys).
         GetVms()                    VM hashtables: @{ Id; Name; ResourceGroup; PowerState
@@ -50,7 +52,7 @@ function Assert-MaintenanceAdapter {
     )
 
     $required = @(
-        'Now', 'GetIdentity', 'GetSubscriptionTags', 'GetVms', 'HttpGet', 'InstallPatches',
+        'Now', 'Sleep', 'GetIdentity', 'GetSubscriptionTags', 'GetVms', 'HttpGet', 'InstallPatches',
         'AssessPatches', 'RunSessionCheck', 'RestartVm', 'GetPowerState', 'TableGet',
         'TableInsert', 'TableReplace', 'TableUpsert', 'TableQuery'
     )

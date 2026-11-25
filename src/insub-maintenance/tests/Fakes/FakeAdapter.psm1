@@ -60,8 +60,14 @@ function Resolve-FakeVmId {
 function Get-FakeVmEntry {
     param($State, [string]$VmId)
     $entry = $null
-    if (-not $State['Vms'].TryGetValue($VmId, [ref]$entry)) {
+    if (-not $State['Vms'].TryGetValue($VmId, [ref]$entry) -or $entry['Deleted']) {
         throw [System.Management.Automation.ItemNotFoundException]::new("NotFound: VM '$VmId' does not exist.")
+    }
+    # A restarting VM reaches 'running' once the clock passes RunningAt.
+    if ($entry['PowerState'] -eq 'starting' -and $null -ne $entry['RunningAt'] -and
+        [DateTimeOffset]$State['Now'] -ge [DateTimeOffset]$entry['RunningAt']) {
+        $entry['PowerState'] = 'running'
+        $entry['RunningAt'] = $null
     }
     $entry
 }
@@ -78,6 +84,11 @@ function Get-FakeFault {
             if ($Target -notlike $fault['Target']) { continue }
             $remaining = [int]$fault['Remaining']
             if ($remaining -eq 0) { continue }
+            $skip = [int]$fault['Skip']
+            if ($skip -gt 0) {
+                $fault['Skip'] = $skip - 1
+                continue
+            }
             if ($remaining -gt 0) { $fault['Remaining'] = $remaining - 1 }
             return @{ Mode = [string]$fault['Mode']; Message = [string]$fault['Message'] }
         }
@@ -186,6 +197,17 @@ function Add-FakeVm {
     .SYNOPSIS
         Adds a VM to the fake state. PendingPatches are hashtables with Name, Classification and
         RequiresReboot.
+    .DESCRIPTION
+        Behaviour switches (all stored on the VM map, so tests may also change them later):
+        - GraphPowerState: the power state GetVms reports instead of PowerState (a stale listing).
+        - Deleted: GetVms still lists the VM; every other VM method throws NotFound.
+        - InstallMinutes: InstallPatches advances the clock by this much.
+        - AfterInstall: 'stopped', 'deallocated' or 'deleted'; InstallPatches applies, then the VM
+          ends in that state (a developer acting mid-run).
+        - SessionCheckOutput: RunSessionCheck returns this text instead of the JSON count.
+        - SessionCheckSeconds: RunSessionCheck advances the clock by this much.
+        - RestartSeconds: after RestartVm the VM is 'starting' for this long; -1 means it never
+          returns to running. 0 (default) keeps it running.
     #>
     [CmdletBinding()]
     param(
@@ -197,7 +219,14 @@ function Add-FakeVm {
         [string]$PatchMode = 'ImageDefault',
         [hashtable[]]$PendingPatches = @(),
         [bool]$RebootPending = $false,
-        [int]$SshSessions = 0
+        [int]$SshSessions = 0,
+        [string]$GraphPowerState,
+        [switch]$Deleted,
+        [int]$InstallMinutes = 0,
+        [ValidateSet('', 'stopped', 'deallocated', 'deleted')] [string]$AfterInstall = '',
+        [AllowNull()] [string]$SessionCheckOutput,
+        [int]$SessionCheckSeconds = 0,
+        [int]$RestartSeconds = 0
     )
 
     $segments = $Id.Trim('/').Split('/')
@@ -223,6 +252,14 @@ function Add-FakeVm {
     $vm['RebootPending'] = $RebootPending
     $vm['SshSessions'] = $SshSessions
     $vm['BootCount'] = 0
+    $vm['GraphPowerState'] = if ($GraphPowerState) { $GraphPowerState } else { $null }
+    $vm['Deleted'] = [bool]$Deleted
+    $vm['InstallMinutes'] = $InstallMinutes
+    $vm['AfterInstall'] = $AfterInstall
+    $vm['SessionCheckOutput'] = if ($PSBoundParameters.ContainsKey('SessionCheckOutput')) { $SessionCheckOutput } else { $null }
+    $vm['SessionCheckSeconds'] = $SessionCheckSeconds
+    $vm['RestartSeconds'] = $RestartSeconds
+    $vm['RunningAt'] = $null
     $State['Vms'][$Id] = $vm
     , $vm
 }
@@ -232,7 +269,8 @@ function Add-FakeFault {
     .SYNOPSIS
         Injects a fault. Target is a -like pattern over the call target: the VM ID for VM
         methods, the URL for HttpGet, and '<table>/<pk>/<rk>' (or '<table>/<pk>' for TableQuery)
-        for table methods. Count -1 means always.
+        for table methods. Count -1 means always. Skip lets that many matching calls through
+        before the fault applies.
     .DESCRIPTION
         Modes: Throw (fails before applying), Timeout (throws System.TimeoutException before
         applying) and ApplyThenThrow (applies, then throws, simulating a lost response).
@@ -244,6 +282,7 @@ function Add-FakeFault {
         [string]$Target = '*',
         [Parameter(Mandatory)] [ValidateSet('Throw', 'Timeout', 'ApplyThenThrow')] [string]$Mode,
         [int]$Count = -1,
+        [ValidateRange(0, [int]::MaxValue)] [int]$Skip = 0,
         [string]$Message
     )
 
@@ -256,6 +295,7 @@ function Add-FakeFault {
             Target    = $Target
             Mode      = $Mode
             Remaining = $Count
+            Skip      = $Skip
             Message   = $Message
         }
     }
@@ -357,6 +397,11 @@ function New-FakeAdapter {
         Now                 = {
             [DateTimeOffset]$this.State['Now']
         }
+        Sleep               = {
+            param([int]$seconds)
+            Write-FakeCall -State $this.State -Method 'Sleep' -Target ([string]$seconds)
+            $this.State['Now'] = ([DateTimeOffset]$this.State['Now']).AddSeconds($seconds)
+        }
         GetIdentity         = {
             Write-FakeCall -State $this.State -Method 'GetIdentity' -Target ''
             [string]$this.State['Identity']
@@ -377,7 +422,7 @@ function New-FakeAdapter {
                     Id             = $vm['Id']
                     Name           = $vm['Name']
                     ResourceGroup  = $vm['ResourceGroup']
-                    PowerState     = $vm['PowerState']
+                    PowerState     = if ($vm['GraphPowerState']) { $vm['GraphPowerState'] } else { $vm['PowerState'] }
                     Tags           = ConvertFrom-FakeStored -Value $vm['Tags']
                     ImageReference = ConvertFrom-FakeStored -Value $vm['ImageReference']
                     PatchMode      = $vm['PatchMode']
@@ -425,9 +470,16 @@ function New-FakeAdapter {
                     $null = $pending.TryRemove($name, [ref]$null)
                     if ($patch['RequiresReboot']) { $entry['RebootPending'] = $true }
                 }
+                switch ([string]$entry['AfterInstall']) {
+                    'deleted' { $entry['Deleted'] = $true }
+                    { $_ -in 'stopped', 'deallocated' } { $entry['PowerState'] = $_ }
+                }
             }
             finally {
                 [System.Threading.Monitor]::Exit($entry)
+            }
+            if ([int]$entry['InstallMinutes'] -gt 0) {
+                $this.State['Now'] = ([DateTimeOffset]$this.State['Now']).AddMinutes([int]$entry['InstallMinutes'])
             }
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'InstallPatches') }
             @{ Status = 'Succeeded' }
@@ -473,7 +525,15 @@ function New-FakeAdapter {
             if ($entry['PowerState'] -ne 'running') {
                 throw [System.InvalidOperationException]::new("VM '$id' is not running.")
             }
-            $output = '{{"sshSessions":{0}}}' -f [int]$entry['SshSessions']
+            $output = if ($null -ne $entry['SessionCheckOutput']) {
+                [string]$entry['SessionCheckOutput']
+            }
+            else {
+                '{{"sshSessions":{0}}}' -f [int]$entry['SshSessions']
+            }
+            if ([int]$entry['SessionCheckSeconds'] -gt 0) {
+                $this.State['Now'] = ([DateTimeOffset]$this.State['Now']).AddSeconds([int]$entry['SessionCheckSeconds'])
+            }
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'RunSessionCheck') }
             $output
         }
@@ -489,6 +549,11 @@ function New-FakeAdapter {
             try {
                 $entry['BootCount'] = [int]$entry['BootCount'] + 1
                 $entry['RebootPending'] = $false
+                $seconds = [int]$entry['RestartSeconds']
+                if ($seconds -ne 0) {
+                    $entry['PowerState'] = 'starting'
+                    $entry['RunningAt'] = if ($seconds -lt 0) { [DateTimeOffset]::MaxValue } else { ([DateTimeOffset]$this.State['Now']).AddSeconds($seconds) }
+                }
             }
             finally {
                 [System.Threading.Monitor]::Exit($entry)

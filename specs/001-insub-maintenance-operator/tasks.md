@@ -451,7 +451,7 @@ skipped VMs have zero mutation-log entries and unchanged `PowerState` and `BootC
 
 ### Tests for User Story 3 ⚠️
 
-- [ ] T032 [P] [US3] Write `src/insub-maintenance/tests/Scenario/US3.Eligibility.Tests.ps1`:
+- [X] T032 [P] [US3] Write `src/insub-maintenance/tests/Scenario/US3.Eligibility.Tests.ps1`:
   - Story 3 scenario 1: stopped or deallocated gives `notRunning`, and the VM stays stopped.
   - Scenario 2: VM-level and subscription-level `disabled`.
   - Scenario 3: no owner tag, or another deployment, gives `unowned`.
@@ -470,7 +470,7 @@ skipped VMs have zero mutation-log entries and unchanged `PowerState` and `BootC
 
 ### Implementation for User Story 3
 
-- [ ] T033 [US3] Extend `src/insub-maintenance/Tuxlet.Maintenance/Private/Eligibility/Get-VmEligibility.ps1`.
+- [X] T033 [US3] Extend `src/insub-maintenance/Tuxlet.Maintenance/Private/Eligibility/Get-VmEligibility.ps1`.
   The final rule order is:
   1. `disabled`.
   2. `disabled:settingInvalid`: a `tuxlet-maintenance` value other than `enabled` or
@@ -484,7 +484,7 @@ skipped VMs have zero mutation-log entries and unchanged `PowerState` and `BootC
 
   The tag names come from `Config.TagOwner`, `Config.TagDeployment` and `Config.TagSetupState`,
   defaulting to `tuxlet-owner`, `tuxlet-deployment` and `tuxlet-setup-state`.
-- [ ] T034 [US3] In `src/insub-maintenance/Tuxlet.Maintenance/Private/Patching/Invoke-VmMaintenance.ps1`,
+- [X] T034 [US3] In `src/insub-maintenance/Tuxlet.Maintenance/Private/Patching/Invoke-VmMaintenance.ps1`,
   call `GetPowerState` immediately before install:
   - Not running gives `skipped` / `notRunning`.
   - A NotFound exception gives `skipped` / `notRunning` / "deleted".
@@ -492,7 +492,7 @@ skipped VMs have zero mutation-log entries and unchanged `PowerState` and `BootC
     "observed state: <state>".
 
   The operator never calls start, stop or create.
-- [ ] T035 [US3] In `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1`,
+- [X] T035 [US3] In `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1`,
   set the run record's `statusReason` to "subscription maintenance setting invalid" when the
   subscription-scope tag is invalid.
 
@@ -511,7 +511,7 @@ window: exactly one `RestartVm`, and the result is `succeeded` / `rebooted`.
 
 ### Tests for User Story 4 ⚠️
 
-- [ ] T036 [P] [US4] Write `src/insub-maintenance/tests/Scenario/US4.RebootHold.Tests.ps1`:
+- [X] T036 [P] [US4] Write `src/insub-maintenance/tests/Scenario/US4.RebootHold.Tests.ps1`:
   - Story 4 scenarios 1–5. Scenario 4 runs three consecutive windows with the session open.
     Scenario 5: the session check throws, times out or returns garbage, giving `unknown` and a
     hold.
@@ -519,7 +519,7 @@ window: exactly one `RestartVm`, and the result is `succeeded` / `rebooted`.
   - A VM that is not running 10 minutes after restart gives `failed` / `reboot`.
   - Re-assessment failing after a reboot gives `unverified` / `rebootStatus=rebooted`.
   - The `rebootIssuedAt` marker is written before `RestartVm` (mutation-log order).
-- [ ] T037 [P] [US4] Write `src/insub-maintenance/tests/Unit/SessionCheck.Tests.ps1`. It covers
+- [X] T037 [P] [US4] Write `src/insub-maintenance/tests/Unit/SessionCheck.Tests.ps1`. It covers
   `ConvertFrom-SessionCheckOutput`:
   - `{"sshSessions":0}` gives none.
   - `{"sshSessions":2}` gives open.
@@ -530,24 +530,24 @@ window: exactly one `RestartVm`, and the result is `succeeded` / `rebooted`.
 
 ### Implementation for User Story 4
 
-- [ ] T038 [P] [US4] Write `src/insub-maintenance/runbooks/vm-scripts/get-ssh-session-count.sh`,
+- [X] T038 [P] [US4] Write `src/insub-maintenance/runbooks/vm-scripts/get-ssh-session-count.sh`,
   a POSIX `sh` script, read-only, with no usernames in its output.
   - It counts interactive SSH sessions: `who` entries on `pts/*` whose session `Service` is
     `sshd` according to `loginctl show-session`.
   - If `loginctl` is missing, it counts `pts/*` entries from `who` alone.
   - It prints exactly `{"sshSessions":<n>}` and exits 0.
   - Any internal error prints nothing and exits non-zero.
-- [ ] T039 [P] [US4] Implement `ConvertFrom-SessionCheckOutput` and
+- [X] T039 [P] [US4] Implement `ConvertFrom-SessionCheckOutput` and
   `Get-SessionState -Adapter -Vm` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Patching/Get-SessionState.ps1`. It returns
   `none`, `open` or `unknown`. Any exception, a timeout over 60 seconds, or unparseable output
   gives `unknown` (FR-010).
-- [ ] T040 [US4] Add `RunSessionCheck` to
+- [X] T040 [US4] Add `RunSessionCheck` to
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Adapters/New-AzureAdapter.ps1`, using
   `Invoke-AzVMRunCommand -CommandId RunShellScript -ScriptString` with the script content
   embedded in the module. Also add `RestartVm` (`Restart-AzVM`) and `GetPowerState`
   (`Get-AzVM -Status`, the `PowerState/*` code). Extend `AzureAdapter.Tests.ps1` to cover them.
-- [ ] T041 [US4] Replace the US1 placeholder in
+- [X] T041 [US4] Replace the US1 placeholder in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Patching/Invoke-VmMaintenance.ps1` with the
   data-model reboot branch:
   1. If `RebootPending`, call `Get-SessionState`.
@@ -576,7 +576,7 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
 
 ### Tests for User Story 5 ⚠️
 
-- [ ] T042 [P] [US5] Write `src/insub-maintenance/tests/Scenario/US5.Health.Tests.ps1`:
+- [X] T042 [P] [US5] Write `src/insub-maintenance/tests/Scenario/US5.Health.Tests.ps1`:
   - Story 5 scenario 1: the report shows the start and end, the revision, the trust result,
     and per-VM outcomes with reasons.
   - Scenario 2: with the clock past `nextDueBy`, `Missed=$true` without running the service.
@@ -592,21 +592,21 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
 
 ### Implementation for User Story 5
 
-- [ ] T043 [P] [US5] Implement `Update-HealthRow -Adapter -RunRecord -Plan` in
+- [X] T043 [P] [US5] Implement `Update-HealthRow -Adapter -RunRecord -Plan` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Records/Update-HealthRow.ps1`.
   - It upserts `runs` / `health` / `subscription` with `updatedAt`, `lastRunId`,
     `lastRunStatus`, `lastRunEndedAt`, `lastSuccessfulRunEndedAt` (kept unless the status is
     `completed`), `planTrustStatus`, `planRevision`, `windowSettingStatus`, and
     `nextDueBy = lastSuccessfulRunEndedAt + maxIntervalDays`.
   - `nextDueBy` stays unchanged when no plan is trusted.
-- [ ] T044 [US5] Implement `Test-MissedRun` in
+- [X] T044 [US5] Implement `Test-MissedRun` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Schedule/Test-MissedRun.ps1`.
   - The run is missed if the health row's `nextDueBy < windowStart`.
   - Then write one `missed` record with `Add-TerminalRunRecord -Kind missed`, run ID =
     `Get-RunId -Start nextDueBy`.
   - Call it from `Invoke-MaintenanceRun.ps1` after the lock is acquired. Also call
     `Update-HealthRow` after every run-record write in `Invoke-MaintenanceRun.ps1`.
-- [ ] T045 [P] [US5] Implement the reader functions:
+- [X] T045 [P] [US5] Implement the reader functions:
   - `src/insub-maintenance/Tuxlet.Maintenance/Public/Get-MaintenanceHealth.ps1` returns the
     health row plus derived `Missed` (`now > nextDueBy`) and `NeverRun`
     (`lastSuccessfulRunEndedAt` is null).
@@ -681,7 +681,7 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
 
 ## Phase 9: Infrastructure (cross-cutting)
 
-- [ ] T050 Write `src/insub-maintenance/infra/main.bicep`, per research R16. It contains:
+- [X] T050 Write `src/insub-maintenance/infra/main.bicep`, per research R16. It contains:
   - a UAMI `tuxlet-maint-operator`;
   - a custom role definition with **exactly** the actions in contracts/operator-role.md,
     assigned to the UAMI at subscription scope;
@@ -703,9 +703,9 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
   constitution VII: owner and originating operation. There are no network resources and no
   public IP. Support reader access is **not** created here; it is time-bound and out of band
   (FR-016).
-- [ ] T051 [P] Write `src/insub-maintenance/infra/main.bicepparam.example` with placeholder
+- [X] T051 [P] Write `src/insub-maintenance/infra/main.bicepparam.example` with placeholder
   values only: no real subscription, tenant or principal IDs.
-- [ ] T052 Write `src/insub-maintenance/tests/Contract/Infra.Tests.ps1`. It runs
+- [X] T052 Write `src/insub-maintenance/tests/Contract/Infra.Tests.ps1`. It runs
   `bicep build --stdout` and asserts that:
   - the custom role actions equal the JSON block in contracts/operator-role.md;
   - the data-plane role assignments are table-scoped, `vmresults` has no `update/action`, and

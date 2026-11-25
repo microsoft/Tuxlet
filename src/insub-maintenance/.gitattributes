@@ -1,2 +1,4 @@
 # The sample digest covers raw bytes, so the sample files must not get line-ending conversion.
 samples/*.json -text
+# Shell scripts run on Linux VMs and under bash in tests; CRLF would break them.
+*.sh text eol=lf

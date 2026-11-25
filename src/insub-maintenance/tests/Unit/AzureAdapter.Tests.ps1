@@ -15,6 +15,9 @@ BeforeAll {
         'Search-AzGraph'             = 'param([string]$Query, [string[]]$Subscription, [int]$First, [string]$SkipToken)'
         'Invoke-AzVMInstallPatch'    = 'param([string]$ResourceId, [switch]$Linux, [string]$RebootSetting, [string[]]$ClassificationToIncludeForLinux, [string[]]$PackageNameMaskToExclude, [string]$MaximumDuration)'
         'Invoke-AzVMPatchAssessment' = 'param([string]$ResourceId)'
+        'Invoke-AzVMRunCommand'      = 'param([string]$ResourceId, [string]$CommandId, [string]$ScriptString, [switch]$AsJob)'
+        'Restart-AzVM'               = 'param([string]$Id)'
+        'Get-AzVM'                   = 'param([string]$ResourceId, [switch]$Status)'
     }
     foreach ($name in $script:stubs.Keys) {
         Set-Item -Path "function:global:$name" -Value ([scriptblock]::Create("[CmdletBinding()] $($script:stubs[$name]) throw 'stub $name must be mocked'"))
@@ -327,5 +330,96 @@ Describe 'Az cmdlet parameters' {
             $install.ContainsKey($name) | Should -BeTrue -Because $name
         }
         (Get-Command -Module Az.Compute -Name Invoke-AzVMPatchAssessment).Parameters.ContainsKey('ResourceId') | Should -BeTrue
+        $runCommand = (Get-Command -Module Az.Compute -Name Invoke-AzVMRunCommand).Parameters
+        foreach ($name in 'ResourceId', 'CommandId', 'ScriptString', 'AsJob') {
+            $runCommand.ContainsKey($name) | Should -BeTrue -Because "Invoke-AzVMRunCommand -$name"
+        }
+        (Get-Command -Module Az.Compute -Name Restart-AzVM).Parameters.ContainsKey('Id') | Should -BeTrue
+        $getVm = (Get-Command -Module Az.Compute -Name Get-AzVM).Parameters
+        $getVm.ContainsKey('ResourceId') | Should -BeTrue
+        $getVm.ContainsKey('Status') | Should -BeTrue
+    }
+}
+
+Describe 'RunSessionCheck, RestartVm, GetPowerState and Sleep' {
+    BeforeEach {
+        $script:adapter = New-TestAdapter
+        $script:vm = @{ Id = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm1' }
+        $script:job = [pscustomobject]@{ Name = 'run-command' }
+        Mock -ModuleName Tuxlet.Maintenance Invoke-AzVMRunCommand { $script:job }
+        Mock -ModuleName Tuxlet.Maintenance Stop-Job -RemoveParameterType Job { }
+        Mock -ModuleName Tuxlet.Maintenance Remove-Job -RemoveParameterType Job { }
+    }
+
+    It 'runs the script with RunShellScript as a job and returns only standard output' {
+        Mock -ModuleName Tuxlet.Maintenance Wait-Job -RemoveParameterType Job { $script:job }
+        Mock -ModuleName Tuxlet.Maintenance Receive-Job -RemoveParameterType Job {
+            [pscustomobject]@{ Value = @(
+                    [pscustomobject]@{ Code = 'ComponentStatus/StdOut/succeeded'; Message = '{"sshSessions":0}' }
+                    [pscustomobject]@{ Code = 'ComponentStatus/StdErr/succeeded'; Message = 'stderr text is never returned' }
+                ) }
+        }
+
+        $output = $adapter.RunSessionCheck($vm, "#!/bin/sh`nprintf x`n")
+
+        $output | Should -Be '{"sshSessions":0}'
+        Should -Invoke -ModuleName Tuxlet.Maintenance Invoke-AzVMRunCommand -Times 1 -Exactly -ParameterFilter {
+            $ResourceId -eq $vm.Id -and $CommandId -eq 'RunShellScript' -and $ScriptString -eq "#!/bin/sh`nprintf x`n" -and $AsJob
+        }
+        Should -Invoke -ModuleName Tuxlet.Maintenance Wait-Job -Times 1 -Exactly -ParameterFilter { $Timeout -eq 60 }
+        Should -Invoke -ModuleName Tuxlet.Maintenance Remove-Job -Times 1 -Exactly
+    }
+
+    It 'stops the job and throws TimeoutException when the script runs past 60 seconds' {
+        Mock -ModuleName Tuxlet.Maintenance Wait-Job -RemoveParameterType Job { $null }
+        Mock -ModuleName Tuxlet.Maintenance Receive-Job -RemoveParameterType Job { throw 'must not be read' }
+
+        $thrown = $null
+        try { $adapter.RunSessionCheck($vm, 'script') } catch { $thrown = $_.Exception.GetBaseException() }
+
+        $thrown | Should -BeOfType [System.TimeoutException]
+        Should -Invoke -ModuleName Tuxlet.Maintenance Stop-Job -Times 1 -Exactly
+        Should -Invoke -ModuleName Tuxlet.Maintenance Remove-Job -Times 1 -Exactly
+    }
+
+    It 'restarts the VM by resource ID' {
+        Mock -ModuleName Tuxlet.Maintenance Restart-AzVM { [pscustomobject]@{ Status = 'Succeeded' } }
+
+        $null = $adapter.RestartVm($vm)
+
+        Should -Invoke -ModuleName Tuxlet.Maintenance Restart-AzVM -Times 1 -Exactly -ParameterFilter { $Id -eq $vm.Id }
+    }
+
+    It 'reads the PowerState/* status code' {
+        Mock -ModuleName Tuxlet.Maintenance Get-AzVM {
+            [pscustomobject]@{ Statuses = @(
+                    [pscustomobject]@{ Code = 'ProvisioningState/succeeded' }
+                    [pscustomobject]@{ Code = 'PowerState/deallocated' }
+                ) }
+        }
+
+        $adapter.GetPowerState($vm.Id) | Should -Be 'deallocated'
+        Should -Invoke -ModuleName Tuxlet.Maintenance Get-AzVM -Times 1 -Exactly -ParameterFilter { $ResourceId -eq $vm.Id -and $Status }
+    }
+
+    It 'maps a missing VM to ItemNotFoundException and rethrows other errors' {
+        Mock -ModuleName Tuxlet.Maintenance Get-AzVM { throw "ErrorCode: ResourceNotFound. The Resource 'vm1' was not found." }
+        $thrown = $null
+        try { $adapter.GetPowerState($vm) } catch { $thrown = $_.Exception.GetBaseException() }
+        $thrown | Should -BeOfType [System.Management.Automation.ItemNotFoundException]
+
+        Mock -ModuleName Tuxlet.Maintenance Get-AzVM { throw 'ErrorCode: AuthorizationFailed.' }
+        $thrown = $null
+        try { $adapter.GetPowerState($vm) } catch { $thrown = $_.Exception.GetBaseException() }
+        $thrown | Should -Not -BeNullOrEmpty
+        $thrown | Should -Not -BeOfType [System.Management.Automation.ItemNotFoundException]
+    }
+
+    It 'sleeps for the requested seconds' {
+        Mock -ModuleName Tuxlet.Maintenance Start-Sleep { }
+
+        $adapter.Sleep(30)
+
+        Should -Invoke -ModuleName Tuxlet.Maintenance Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 30 }
     }
 }
