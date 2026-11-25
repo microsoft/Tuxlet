@@ -67,8 +67,9 @@ never includes `delete`.
 }
 ```
 
-These are two role definitions or one definition with two assignments, at the implementer's
-choice. The effective permissions must match the two blocks above.
+These must be two role definitions, one per table, because a single definition assigned to both
+tables would give `vmresults` the `update/action` it must not have. The effective permissions
+must match the two blocks above.
 
 Residual risk: the operator can update, but not delete, run-level records in `runs`. Table-scope
 enforcement of insert-only behavior is *unverified* until the live run.

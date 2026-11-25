@@ -73,15 +73,18 @@ function Get-FakeVmEntry {
 }
 
 function Get-FakeFault {
-    # Consumes and returns the first matching fault, or $null.
-    param($State, [string]$Method, [string]$Target)
+    # Consumes and returns the first matching fault, or $null. A Block fault parks the calling
+    # runspace on its gate (outside the faults lock), then lets the call proceed normally.
+    param($State, [string]$Label, [string]$Method, [string]$Target)
     $faults = $State['Faults']
+    $found = $null
     [System.Threading.Monitor]::Enter($faults)
     try {
         foreach ($key in @($faults.Keys | Sort-Object)) {
             $fault = $faults[$key]
             if ($fault['Method'] -ne $Method) { continue }
             if ($Target -notlike $fault['Target']) { continue }
+            if ($fault['Label'] -and $fault['Label'] -cne $Label) { continue }
             $remaining = [int]$fault['Remaining']
             if ($remaining -eq 0) { continue }
             $skip = [int]$fault['Skip']
@@ -90,13 +93,35 @@ function Get-FakeFault {
                 continue
             }
             if ($remaining -gt 0) { $fault['Remaining'] = $remaining - 1 }
-            return @{ Mode = [string]$fault['Mode']; Message = [string]$fault['Message'] }
+            $found = @{ Mode = [string]$fault['Mode']; Message = [string]$fault['Message']; Gate = [string]$fault['Gate'] }
+            break
         }
     }
     finally {
         [System.Threading.Monitor]::Exit($faults)
     }
-    $null
+    if ($null -ne $found -and $found.Mode -eq 'Block') {
+        $gate = $State['Gates'][$found.Gate]
+        $gate['Holder'] = $Label
+        $gate['Reached'].Set()
+        if (-not $gate['Release'].Wait([TimeSpan]::FromSeconds([int]$gate['TimeoutSeconds']))) {
+            throw [System.TimeoutException]::new("Fake gate '$($found.Gate)' was never opened.")
+        }
+        return $null
+    }
+    $found
+}
+
+function Add-FakeTime {
+    # Advances the shared clock atomically, so parallel runspaces never lose an advance.
+    param($State, [TimeSpan]$By)
+    [System.Threading.Monitor]::Enter($State)
+    try {
+        $State['Now'] = ([DateTimeOffset]$State['Now']).Add($By)
+    }
+    finally {
+        [System.Threading.Monitor]::Exit($State)
+    }
 }
 
 function New-FakeFaultException {
@@ -110,17 +135,18 @@ function New-FakeFaultException {
 }
 
 function Write-FakeCall {
-    param($State, [string]$Method, [string]$Target, $Fault)
+    param($State, [string]$Label, [string]$Method, [string]$Target, $Fault)
     $State['Calls'].Enqueue(@{
             Method = $Method
             Target = $Target
             At     = $State['Now']
             Fault  = if ($Fault) { $Fault.Mode } else { $null }
+            Label  = $Label
         })
 }
 
 function Write-FakeMutation {
-    param($State, [string]$Method, [string]$VmId, $Fault, [string]$Table, [string]$PartitionKey, [string]$RowKey)
+    param($State, [string]$Label, [string]$Method, [string]$VmId, $Fault, [string]$Table, [string]$PartitionKey, [string]$RowKey)
     $State['MutationLog'].Enqueue(@{
             Method       = $Method
             VmId         = $VmId
@@ -129,6 +155,7 @@ function Write-FakeMutation {
             PartitionKey = $PartitionKey
             RowKey       = $RowKey
             Fault        = if ($Fault) { $Fault.Mode } else { $null }
+            Label        = $Label
         })
 }
 
@@ -187,6 +214,7 @@ function New-FakeState {
     $state['HttpRoutes'] = New-FakeMap -Comparer $script:Ordinal
     $state['Tables'] = New-FakeMap -Comparer $script:Ordinal
     $state['Faults'] = New-FakeMap -Comparer $script:Ordinal
+    $state['Gates'] = New-FakeMap -Comparer $script:Ordinal
     $state['MutationLog'] = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
     $state['Calls'] = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
     , $state
@@ -201,7 +229,8 @@ function Add-FakeVm {
         Behaviour switches (all stored on the VM map, so tests may also change them later):
         - GraphPowerState: the power state GetVms reports instead of PowerState (a stale listing).
         - Deleted: GetVms still lists the VM; every other VM method throws NotFound.
-        - InstallMinutes: InstallPatches advances the clock by this much.
+        - InstallMinutes: InstallPatches advances the clock by this much when it applies at least one
+          patch; an install with nothing to do is instant.
         - AfterInstall: 'stopped', 'deallocated' or 'deleted'; InstallPatches applies, then the VM
           ends in that state (a developer acting mid-run).
         - SessionCheckOutput: RunSessionCheck returns this text instead of the JSON count.
@@ -273,18 +302,33 @@ function Add-FakeFault {
         before the fault applies.
     .DESCRIPTION
         Modes: Throw (fails before applying), Timeout (throws System.TimeoutException before
-        applying) and ApplyThenThrow (applies, then throws, simulating a lost response).
+        applying), ApplyThenThrow (applies, then throws, simulating a lost response) and Block
+        (parks the caller on the named Gate until Open-FakeGate, then proceeds normally).
+        Label limits the fault to adapters built with that -Label.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] $State,
         [Parameter(Mandatory)] [string]$Method,
         [string]$Target = '*',
-        [Parameter(Mandatory)] [ValidateSet('Throw', 'Timeout', 'ApplyThenThrow')] [string]$Mode,
+        [Parameter(Mandatory)] [ValidateSet('Throw', 'Timeout', 'ApplyThenThrow', 'Block')] [string]$Mode,
         [int]$Count = -1,
         [ValidateRange(0, [int]::MaxValue)] [int]$Skip = 0,
-        [string]$Message
+        [string]$Message,
+        [string]$Label,
+        [string]$Gate,
+        [ValidateRange(1, 600)] [int]$GateTimeoutSeconds = 60
     )
+
+    if ($Mode -eq 'Block') {
+        if (-not $Gate) { throw 'A Block fault needs -Gate.' }
+        $gateMap = New-FakeMap -Comparer $script:Ordinal
+        $gateMap['Reached'] = [System.Threading.ManualResetEventSlim]::new($false)
+        $gateMap['Release'] = [System.Threading.ManualResetEventSlim]::new($false)
+        $gateMap['TimeoutSeconds'] = $GateTimeoutSeconds
+        $gateMap['Holder'] = $null
+        $State['Gates'][$Gate] = $gateMap
+    }
 
     $faults = $State['Faults']
     [System.Threading.Monitor]::Enter($faults)
@@ -297,11 +341,39 @@ function Add-FakeFault {
             Remaining = $Count
             Skip      = $Skip
             Message   = $Message
+            Label     = $Label
+            Gate      = $Gate
         }
     }
     finally {
         [System.Threading.Monitor]::Exit($faults)
     }
+}
+
+function Wait-FakeGate {
+    <#
+    .SYNOPSIS
+        Waits until a runspace is parked on the gate and returns the label of the adapter that
+        reached it. Throws after TimeoutSeconds, so a test fails rather than hangs.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)] [string]$Name, [int]$TimeoutSeconds = 60)
+    $gate = $State['Gates'][$Name]
+    if (-not $gate['Reached'].Wait([TimeSpan]::FromSeconds($TimeoutSeconds))) {
+        throw "Fake gate '$Name' was not reached within $TimeoutSeconds seconds."
+    }
+    [string]$gate['Holder']
+}
+
+function Open-FakeGate {
+    <#
+    .SYNOPSIS
+        Releases the runspace parked on the gate.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)] [string]$Name)
+    $State['Gates'][$Name]['Release'].Set()
 }
 
 function Set-FakeHttpRoute {
@@ -381,16 +453,20 @@ function New-FakeAdapter {
     <#
     .SYNOPSIS
         Builds a script-method adapter over a fake state. Call once per runspace.
+    .PARAMETER Label
+        Tags every call and mutation log entry, so a test can tell parallel jobs apart.
     #>
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Returns a new in-memory object only.')]
     param(
-        [Parameter(Mandatory)] $State
+        [Parameter(Mandatory)] $State,
+        [string]$Label
     )
 
     $adapter = [pscustomobject]@{
         PSTypeName = 'Tuxlet.FakeMaintenanceAdapter'
         State      = $State
+        Label      = $Label
     }
 
     $methods = [ordered]@{
@@ -399,22 +475,22 @@ function New-FakeAdapter {
         }
         Sleep               = {
             param([int]$seconds)
-            Write-FakeCall -State $this.State -Method 'Sleep' -Target ([string]$seconds)
-            $this.State['Now'] = ([DateTimeOffset]$this.State['Now']).AddSeconds($seconds)
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'Sleep' -Target ([string]$seconds)
+            Add-FakeTime -State $this.State -By ([TimeSpan]::FromSeconds($seconds))
         }
         GetIdentity         = {
-            Write-FakeCall -State $this.State -Method 'GetIdentity' -Target ''
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'GetIdentity' -Target ''
             [string]$this.State['Identity']
         }
         GetSubscriptionTags = {
-            $fault = Get-FakeFault -State $this.State -Method 'GetSubscriptionTags' -Target ''
-            Write-FakeCall -State $this.State -Method 'GetSubscriptionTags' -Target '' -Fault $fault
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'GetSubscriptionTags' -Target ''
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'GetSubscriptionTags' -Target '' -Fault $fault
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'GetSubscriptionTags') }
             ConvertFrom-FakeStored -Value $this.State['SubscriptionTags']
         }
         GetVms              = {
-            $fault = Get-FakeFault -State $this.State -Method 'GetVms' -Target ''
-            Write-FakeCall -State $this.State -Method 'GetVms' -Target '' -Fault $fault
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'GetVms' -Target ''
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'GetVms' -Target '' -Fault $fault
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'GetVms') }
             foreach ($id in @($this.State['Vms'].Keys | Sort-Object)) {
                 $vm = $this.State['Vms'][$id]
@@ -431,8 +507,8 @@ function New-FakeAdapter {
         }
         HttpGet             = {
             param([string]$url)
-            $fault = Get-FakeFault -State $this.State -Method 'HttpGet' -Target $url
-            Write-FakeCall -State $this.State -Method 'HttpGet' -Target $url -Fault $fault
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'HttpGet' -Target $url
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'HttpGet' -Target $url -Fault $fault
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'HttpGet') }
             $route = $null
             if (-not $this.State['HttpRoutes'].TryGetValue($url, [ref]$route)) {
@@ -448,9 +524,9 @@ function New-FakeAdapter {
             param($vm, $classes, $excludeMasks, $maxMinutes)
             $null = $maxMinutes
             $id = Resolve-FakeVmId -Vm $vm
-            $fault = Get-FakeFault -State $this.State -Method 'InstallPatches' -Target $id
-            Write-FakeCall -State $this.State -Method 'InstallPatches' -Target $id -Fault $fault
-            Write-FakeMutation -State $this.State -Method 'InstallPatches' -VmId $id -Fault $fault
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'InstallPatches' -Target $id
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'InstallPatches' -Target $id -Fault $fault
+            Write-FakeMutation -State $this.State -Label $this.Label -Method 'InstallPatches' -VmId $id -Fault $fault
             if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'InstallPatches') }
             $entry = Get-FakeVmEntry -State $this.State -VmId $id
             [System.Threading.Monitor]::Enter($entry)
@@ -459,6 +535,7 @@ function New-FakeAdapter {
                     throw [System.InvalidOperationException]::new("VM '$id' is not running.")
                 }
                 $pending = $entry['PendingPatches']
+                $applied = 0
                 foreach ($name in @($pending.Keys)) {
                     $patch = $pending[$name]
                     if ($patch['Classification'] -notin @($classes)) { continue }
@@ -468,6 +545,7 @@ function New-FakeAdapter {
                     }
                     if ($excluded) { continue }
                     $null = $pending.TryRemove($name, [ref]$null)
+                    $applied++
                     if ($patch['RequiresReboot']) { $entry['RebootPending'] = $true }
                 }
                 switch ([string]$entry['AfterInstall']) {
@@ -478,8 +556,8 @@ function New-FakeAdapter {
             finally {
                 [System.Threading.Monitor]::Exit($entry)
             }
-            if ([int]$entry['InstallMinutes'] -gt 0) {
-                $this.State['Now'] = ([DateTimeOffset]$this.State['Now']).AddMinutes([int]$entry['InstallMinutes'])
+            if ([int]$entry['InstallMinutes'] -gt 0 -and $applied -gt 0) {
+                Add-FakeTime -State $this.State -By ([TimeSpan]::FromMinutes([int]$entry['InstallMinutes']))
             }
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'InstallPatches') }
             @{ Status = 'Succeeded' }
@@ -487,8 +565,8 @@ function New-FakeAdapter {
         AssessPatches       = {
             param($vm)
             $id = Resolve-FakeVmId -Vm $vm
-            $fault = Get-FakeFault -State $this.State -Method 'AssessPatches' -Target $id
-            Write-FakeCall -State $this.State -Method 'AssessPatches' -Target $id -Fault $fault
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'AssessPatches' -Target $id
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'AssessPatches' -Target $id -Fault $fault
             if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'AssessPatches') }
             $entry = Get-FakeVmEntry -State $this.State -VmId $id
             [System.Threading.Monitor]::Enter($entry)
@@ -517,9 +595,9 @@ function New-FakeAdapter {
             param($vm, [string]$scriptText)
             $null = $scriptText
             $id = Resolve-FakeVmId -Vm $vm
-            $fault = Get-FakeFault -State $this.State -Method 'RunSessionCheck' -Target $id
-            Write-FakeCall -State $this.State -Method 'RunSessionCheck' -Target $id -Fault $fault
-            Write-FakeMutation -State $this.State -Method 'RunSessionCheck' -VmId $id -Fault $fault
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'RunSessionCheck' -Target $id
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'RunSessionCheck' -Target $id -Fault $fault
+            Write-FakeMutation -State $this.State -Label $this.Label -Method 'RunSessionCheck' -VmId $id -Fault $fault
             if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'RunSessionCheck') }
             $entry = Get-FakeVmEntry -State $this.State -VmId $id
             if ($entry['PowerState'] -ne 'running') {
@@ -532,7 +610,7 @@ function New-FakeAdapter {
                 '{{"sshSessions":{0}}}' -f [int]$entry['SshSessions']
             }
             if ([int]$entry['SessionCheckSeconds'] -gt 0) {
-                $this.State['Now'] = ([DateTimeOffset]$this.State['Now']).AddSeconds([int]$entry['SessionCheckSeconds'])
+                Add-FakeTime -State $this.State -By ([TimeSpan]::FromSeconds([int]$entry['SessionCheckSeconds']))
             }
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'RunSessionCheck') }
             $output
@@ -540,9 +618,9 @@ function New-FakeAdapter {
         RestartVm           = {
             param($vm)
             $id = Resolve-FakeVmId -Vm $vm
-            $fault = Get-FakeFault -State $this.State -Method 'RestartVm' -Target $id
-            Write-FakeCall -State $this.State -Method 'RestartVm' -Target $id -Fault $fault
-            Write-FakeMutation -State $this.State -Method 'RestartVm' -VmId $id -Fault $fault
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'RestartVm' -Target $id
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'RestartVm' -Target $id -Fault $fault
+            Write-FakeMutation -State $this.State -Label $this.Label -Method 'RestartVm' -VmId $id -Fault $fault
             if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'RestartVm') }
             $entry = Get-FakeVmEntry -State $this.State -VmId $id
             [System.Threading.Monitor]::Enter($entry)
@@ -563,16 +641,16 @@ function New-FakeAdapter {
         GetPowerState       = {
             param($vm)
             $id = Resolve-FakeVmId -Vm $vm
-            $fault = Get-FakeFault -State $this.State -Method 'GetPowerState' -Target $id
-            Write-FakeCall -State $this.State -Method 'GetPowerState' -Target $id -Fault $fault
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'GetPowerState' -Target $id
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'GetPowerState' -Target $id -Fault $fault
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'GetPowerState') }
             [string](Get-FakeVmEntry -State $this.State -VmId $id)['PowerState']
         }
         TableGet            = {
             param([string]$table, [string]$pk, [string]$rk)
             $target = "$table/$pk/$rk"
-            $fault = Get-FakeFault -State $this.State -Method 'TableGet' -Target $target
-            Write-FakeCall -State $this.State -Method 'TableGet' -Target $target -Fault $fault
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'TableGet' -Target $target
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'TableGet' -Target $target -Fault $fault
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'TableGet') }
             $stored = $null
             if ((Get-FakeTable -State $this.State -Table $table).TryGetValue((Get-FakeTableKey -PartitionKey $pk -RowKey $rk), [ref]$stored)) {
@@ -585,9 +663,9 @@ function New-FakeAdapter {
             Assert-FakeEntity -Entity $entity
             $pk = [string]$entity['PartitionKey']; $rk = [string]$entity['RowKey']
             $target = "$table/$pk/$rk"
-            $fault = Get-FakeFault -State $this.State -Method 'TableInsert' -Target $target
-            Write-FakeCall -State $this.State -Method 'TableInsert' -Target $target -Fault $fault
-            Write-FakeMutation -State $this.State -Method 'TableInsert' -Fault $fault -Table $table -PartitionKey $pk -RowKey $rk
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'TableInsert' -Target $target
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'TableInsert' -Target $target -Fault $fault
+            Write-FakeMutation -State $this.State -Label $this.Label -Method 'TableInsert' -Fault $fault -Table $table -PartitionKey $pk -RowKey $rk
             if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'TableInsert') }
             $added = (Get-FakeTable -State $this.State -Table $table).TryAdd((Get-FakeTableKey -PartitionKey $pk -RowKey $rk), (New-FakeStoredEntity -Entity $entity))
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'TableInsert') }
@@ -598,9 +676,9 @@ function New-FakeAdapter {
             Assert-FakeEntity -Entity $entity
             $pk = [string]$entity['PartitionKey']; $rk = [string]$entity['RowKey']
             $target = "$table/$pk/$rk"
-            $fault = Get-FakeFault -State $this.State -Method 'TableReplace' -Target $target
-            Write-FakeCall -State $this.State -Method 'TableReplace' -Target $target -Fault $fault
-            Write-FakeMutation -State $this.State -Method 'TableReplace' -Fault $fault -Table $table -PartitionKey $pk -RowKey $rk
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'TableReplace' -Target $target
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'TableReplace' -Target $target -Fault $fault
+            Write-FakeMutation -State $this.State -Label $this.Label -Method 'TableReplace' -Fault $fault -Table $table -PartitionKey $pk -RowKey $rk
             if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'TableReplace') }
             $map = Get-FakeTable -State $this.State -Table $table
             $key = Get-FakeTableKey -PartitionKey $pk -RowKey $rk
@@ -619,9 +697,9 @@ function New-FakeAdapter {
             Assert-FakeEntity -Entity $entity
             $pk = [string]$entity['PartitionKey']; $rk = [string]$entity['RowKey']
             $target = "$table/$pk/$rk"
-            $fault = Get-FakeFault -State $this.State -Method 'TableUpsert' -Target $target
-            Write-FakeCall -State $this.State -Method 'TableUpsert' -Target $target -Fault $fault
-            Write-FakeMutation -State $this.State -Method 'TableUpsert' -Fault $fault -Table $table -PartitionKey $pk -RowKey $rk
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'TableUpsert' -Target $target
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'TableUpsert' -Target $target -Fault $fault
+            Write-FakeMutation -State $this.State -Label $this.Label -Method 'TableUpsert' -Fault $fault -Table $table -PartitionKey $pk -RowKey $rk
             if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'TableUpsert') }
             (Get-FakeTable -State $this.State -Table $table)[(Get-FakeTableKey -PartitionKey $pk -RowKey $rk)] = New-FakeStoredEntity -Entity $entity
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'TableUpsert') }
@@ -630,8 +708,8 @@ function New-FakeAdapter {
         TableQuery          = {
             param([string]$table, [string]$pk)
             $target = "$table/$pk"
-            $fault = Get-FakeFault -State $this.State -Method 'TableQuery' -Target $target
-            Write-FakeCall -State $this.State -Method 'TableQuery' -Target $target -Fault $fault
+            $fault = Get-FakeFault -State $this.State -Label $this.Label -Method 'TableQuery' -Target $target
+            Write-FakeCall -State $this.State -Label $this.Label -Method 'TableQuery' -Target $target -Fault $fault
             if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'TableQuery') }
             $rows = foreach ($stored in @((Get-FakeTable -State $this.State -Table $table).Values)) {
                 if ($stored['PartitionKey'] -ceq $pk) { ConvertFrom-FakeStored -Value $stored }
@@ -646,4 +724,4 @@ function New-FakeAdapter {
     $adapter
 }
 
-Export-ModuleMember -Function New-FakeState, New-FakeAdapter, Add-FakeVm, Add-FakeFault, Set-FakeHttpRoute, New-GitRefsAdvertisement
+Export-ModuleMember -Function New-FakeState, New-FakeAdapter, Add-FakeVm, Add-FakeFault, Wait-FakeGate, Open-FakeGate, Set-FakeHttpRoute, New-GitRefsAdvertisement

@@ -12,13 +12,22 @@ function Invoke-MaintenanceRun {
            row.
         3. No window occurrence: return $null without writing anything.
         4. A completed 'run' row for this run ID: return it without writing anything.
-        5. Take the subscription lock; another live job returns $null with no record.
-        6. Write one 'missed' record if the health row's nextDueBy passed before this window
-           (Test-MissedRun), then insert the 'run' row. If storage is unavailable this throws
-           before any VM work.
-        7. Record skipped VMs, patch eligible VMs one at a time, then complete the run and
-           release the lock.
+        5. Take the subscription lock (Enter-RunLock):
+           - ActiveElsewhere (another live job owns this run ID): return $null, no record;
+           - HeldByOther (a live lease for another run ID): one insert-only 'skipped' run
+             record, "previous run active";
+           - Acquired or TakenOver: read the 'run' row again. Completed: release and return it.
+             Present: resume (data-model "Resume rules") with the run's recorded plan
+             revision, re-verified by Get-TrustedPlan -Revision (research R9).
+        6. New run only: write one 'missed' record if the health row's nextDueBy passed before
+           this window (Test-MissedRun), then insert the 'run' row. If storage is unavailable
+           this throws before any VM work.
+        7. Record skipped VMs (a resumed run skips VMs that already have a vmresults row),
+           then process eligible VMs with Invoke-VmWorkItem: lease renewal, the window cutoff
+           (notReached / "window ended" after windowEnd - perVmTimeoutMinutes, FR-023) and
+           Invoke-VmMaintenance. Then complete the run and release the lock.
         The health row is updated after every run-level record write (Update-HealthRow).
+        Errors that leave this function have tokens, JWTs and URL query strings removed (FR-016).
     .PARAMETER AdapterFactory
         @{ ModulePath; Command; Arguments }. Each runspace builds its own adapter from it.
     .PARAMETER Config
@@ -26,11 +35,14 @@ function Invoke-MaintenanceRun {
         PlanPath, DigestIndexPath, DeploymentId, and optionally TagOwner, TagDeployment and
         TagSetupState.
     .PARAMETER ThrottleLimit
-        Number of VMs processed at once. Values above 1 are reserved for parallel processing
-        (tasks.md T049); VMs are currently processed one at a time.
+        Number of VMs processed at once. Above 1, VMs run in ForEach-Object -Parallel runspaces;
+        only plain data crosses $using: and each runspace builds its own adapter from
+        -AdapterFactory (research R10). A worker error stops the run without releasing the lock,
+        like a crash, so a later tick resumes it after the lease expires.
     .OUTPUTS
-        The run record hashtable ('run' row when a run happened or was already completed, or the
-        'trust' record on a trust failure), or $null when no run is due or another job owns it.
+        The run record hashtable ('run' row when a run happened or was already completed, the
+        'trust' record on a trust failure, or the 'skipped' record when another run holds the lock),
+        or $null when no run is due, another job owns this run, or the lock was lost.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -45,11 +57,20 @@ function Invoke-MaintenanceRun {
         [int]$ThrottleLimit = 1
     )
 
+    # FR-016: an unexpected error leaves this function with credential-shaped text removed. An
+    # error whose message needs no redaction is rethrown unchanged.
+    trap {
+        $message = $_.Exception.Message
+        $redacted = ConvertTo-RedactedText -Text $message
+        if ($redacted -ceq $message) { break }
+        throw [System.InvalidOperationException]::new($redacted)
+    }
+
     if ([string]$Config['SubscriptionId'] -notmatch '^[0-9a-fA-F-]{36}$') {
         throw 'Config.SubscriptionId must be a subscription GUID.'
     }
     $subscriptionId = ([string]$Config['SubscriptionId']).ToLowerInvariant()
-    Write-Verbose "Processing VMs with ThrottleLimit $ThrottleLimit (sequential until parallel processing is added)."
+    Write-Verbose "Processing VMs with ThrottleLimit $ThrottleLimit."
 
     $adapter = New-AdapterFromFactory -Factory $AdapterFactory
     $now = $adapter.Now()
@@ -115,24 +136,60 @@ function Invoke-MaintenanceRun {
 
     $leaseMinutes = [int]$plan['perVmTimeoutMinutes'] + 15
     $lock = Enter-RunLock -Adapter $adapter -RunId $runId -HolderId $holderId -LeaseMinutes $leaseMinutes
-    if ($lock -in 'ActiveElsewhere', 'HeldByOther') {
-        # HeldByOther gets its 'skipped' record with resume support (tasks.md T048).
+    if ($lock -eq 'ActiveElsewhere') {
+        # Another live job owns this run ID; it writes the records (FR-003, analyze C1).
         return $null
     }
-    # 'TakenOver' resumes the run. The resume rules (recorded plan revision, final rows and
-    # progress markers) are added by tasks.md T048; until then it proceeds like 'Acquired'.
 
     $runRecord['runId'] = $runId
     $runRecord['windowSource'] = $effective['Source']
     $runRecord['windowSettingStatus'] = $effective['SettingStatus']
+    if ($lock -eq 'HeldByOther') {
+        # Edge "Overlapping runs": an earlier run still holds a live lease. This window's run is
+        # recorded as skipped once (insert-only) and no VM is touched.
+        $runRecord['status'] = 'skipped'
+        $runRecord['statusReason'] = 'previous run active'
+        $runRecord['endedAt'] = $runRecord['startedAt']
+        if ((Add-TerminalRunRecord -Adapter $adapter -Kind skipped -Record $runRecord) -eq 'Created') {
+            $null = Update-HealthRow -Adapter $adapter -RunRecord $runRecord -Plan $plan
+        }
+        return $runRecord
+    }
+
     if ((Get-EnablementSetting -Tags $subscriptionTags) -eq 'invalid') {
         # FR-009: every VM is skipped as disabled:settingInvalid; the run says why.
         $runRecord['statusReason'] = 'subscription maintenance setting invalid'
     }
+    $resume = $false
+    $runRevision = $trust['Revision']
     try {
-        $null = Test-MissedRun -Adapter $adapter -SubscriptionId $subscriptionId -WindowStart $occurrence['Start'] -Record $runRecord -Plan $plan
-        $runRow = New-RunRecord -Adapter $adapter -Record $runRecord
-        $null = Update-HealthRow -Adapter $adapter -RunRecord $runRow -Plan $plan
+        # Re-read after taking the lock: the 'run' row may have been completed or created by a
+        # job that held the lock between the first read and Enter-RunLock.
+        $existing = $adapter.TableGet('runs', $runId, 'run')
+        if ($null -ne $existing -and [string]$existing['status'] -eq 'completed') {
+            $null = Exit-RunLock -Adapter $adapter -HolderId $holderId
+            return ConvertFrom-TableEntity -Entity $existing
+        }
+
+        if ($null -ne $existing) {
+            # Resume (research R9): the run keeps the plan revision it started with, even if the
+            # tag moved since. The pinned revision must still pass every trust check.
+            $runRevision = [string]$existing['planRevision']
+            $pinned = Get-TrustedPlan -Adapter $adapter -Pin $Config -Revision $runRevision
+            if ($pinned['TrustResult'] -ne 'trusted') {
+                $null = Exit-RunLock -Adapter $adapter -HolderId $holderId
+                Write-Warning "Run $runId cannot resume: plan revision $runRevision is $($pinned['TrustResult']) ($($pinned['TrustReason']))."
+                return $null
+            }
+            $plan = $pinned['Plan']
+            $runRow = $existing
+            $resume = $true
+        }
+        else {
+            $null = Test-MissedRun -Adapter $adapter -SubscriptionId $subscriptionId -WindowStart $occurrence['Start'] -Record $runRecord -Plan $plan
+            $runRow = New-RunRecord -Adapter $adapter -Record $runRecord
+            $null = Update-HealthRow -Adapter $adapter -RunRecord $runRow -Plan $plan
+        }
     }
     catch {
         $failure = $_
@@ -149,14 +206,25 @@ function Invoke-MaintenanceRun {
         RunId          = $runId
         ActingIdentity = $identity
         PlanRepo       = $Config['PlanRepo']
-        PlanRevision   = $trust['Revision']
+        PlanRevision   = $runRevision
         TrustResult    = 'trusted'
         TagOwner       = $Config['TagOwner']
         TagDeployment  = $Config['TagDeployment']
     }
 
+    # Resume: VMs with a final vmresults row were finished by an earlier job.
+    $final = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($resume) {
+        foreach ($row in @($adapter.TableQuery('vmresults', $runId) | Where-Object { $null -ne $_ })) {
+            $null = $final.Add([string]$row['RowKey'])
+        }
+    }
+
     $eligible = [System.Collections.Generic.List[object]]::new()
     foreach ($vm in @($adapter.GetVms() | Where-Object { $null -ne $_ })) {
+        if ($final.Contains((Get-VmRowKey -VmId ([string]$vm['Id'])))) {
+            continue
+        }
         $eligibility = Get-VmEligibility -Vm $vm -SubscriptionTags $subscriptionTags -Plan $plan -Config $Config
         if ($eligibility['Eligible']) {
             $eligible.Add($vm)
@@ -170,17 +238,51 @@ function Invoke-MaintenanceRun {
         $null = Add-VmResult -Adapter $adapter -Record $skipped
     }
 
-    foreach ($vm in $eligible) {
-        if (-not (Update-RunLock -Adapter $adapter -HolderId $holderId -LeaseMinutes $leaseMinutes)) {
-            Write-Warning "Run $runId lost its lock; no further VMs are started by this job."
-            return $null
+    # FR-023: no VM starts after windowEnd - perVmTimeoutMinutes.
+    $workOptions = @{
+        Cutoff       = $occurrence['End'].AddMinutes(-[int]$plan['perVmTimeoutMinutes'])
+        HolderId     = $holderId
+        LeaseMinutes = $leaseMinutes
+        Resume       = $resume
+    }
+    $lockLost = $false
+    if ($ThrottleLimit -le 1 -or $eligible.Count -le 1) {
+        foreach ($vm in $eligible) {
+            if ((Invoke-VmWorkItem -Adapter $adapter -Vm $vm -Plan $plan -RunContext $runContext @workOptions) -eq 'LockLost') {
+                $lockLost = $true
+                break
+            }
         }
-        $result = Invoke-VmMaintenance -Adapter $adapter -Vm $vm -Plan $plan -RunContext $runContext
-        $null = Add-VmResult -Adapter $adapter -Record $result
-        if (-not (Update-RunLock -Adapter $adapter -HolderId $holderId -LeaseMinutes $leaseMinutes)) {
-            Write-Warning "Run $runId lost its lock; no further VMs are started by this job."
-            return $null
+    }
+    else {
+        # research R10: only plain data crosses $using:. Each runspace imports the module by path
+        # and builds its own adapter from the factory; script methods have runspace affinity.
+        $modulePath = Join-Path $MyInvocation.MyCommand.Module.ModuleBase 'Tuxlet.Maintenance.psd1'
+        $outcomes = @($eligible | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
+                try {
+                    $module = @(Import-Module -Name $using:modulePath -PassThru -ErrorAction Stop) |
+                        Where-Object { $_.Name -eq 'Tuxlet.Maintenance' } | Select-Object -First 1
+                    $status = & $module {
+                        param($Factory, $Vm, $Plan, $RunContext, $Options)
+                        $workerAdapter = New-AdapterFromFactory -Factory $Factory
+                        Invoke-VmWorkItem -Adapter $workerAdapter -Vm $Vm -Plan $Plan -RunContext $RunContext @Options
+                    } $using:AdapterFactory $_ $using:plan $using:runContext $using:workOptions
+                    @{ Status = [string]$status; Error = $null }
+                }
+                catch {
+                    @{ Status = 'Error'; Error = $_.Exception.GetBaseException().Message }
+                }
+            })
+        $errors = @($outcomes | Where-Object { $_['Status'] -eq 'Error' })
+        $lockLost = @($outcomes | Where-Object { $_['Status'] -eq 'LockLost' }).Count -gt 0
+        if ($errors.Count -gt 0 -and -not $lockLost) {
+            # Same as a sequential crash: the lock is left to expire and a later tick resumes.
+            throw "Run $runId stopped: $($errors.Count) VM worker(s) failed. First error: $(ConvertTo-RedactedText -Text $errors[0]['Error'])"
         }
+    }
+    if ($lockLost) {
+        Write-Warning "Run $runId lost its lock; no further VMs are started by this job."
+        return $null
     }
 
     $completed = Complete-RunRecord -Adapter $adapter -RunRecord $runRow

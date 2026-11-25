@@ -365,3 +365,157 @@ Notes on how well each step worked, written to inform the M1 pilot's adopt/adapt
     construction path.
   - **Scenario 3 of US5** (access denial) is RBAC and isn't unit-testable. T050 and quickstart
     live scenario 6 cover it.
+
+### `/speckit-implement` — Durability + Polish
+
+- Scope: T046–T049 and T053–T055. All 7 tasks are marked `[X]`. T056 and T057 are left to
+  the coordinating agent. This replaces the placeholders from the previous batch:
+  - `TakenOver` now resumes;
+  - `HeldByOther` now writes a `skipped` record;
+  - the runbook passes `-ThrottleLimit 10`;
+  - `Complete-VmRestart` is reused after a reboot marker;
+  - the `skipped` health path now runs end to end.
+- Validation:
+  - `pwsh -NoProfile -File src\insub-maintenance\tests\Invoke-Tests.ps1` was run 3 times at
+    the end. Each run: 264 passed, 0 failed, 0 skipped (49.9s, 48.7s and 56.9s). The 37 new
+    tests are Recovery 10, Scale 4 and Redaction 23; the baseline was 227.
+  - T046 C1 gated (B ticks the same run ID while A is parked inside a VM install), 20/20
+    iterations in each of the 3 runs:
+    - the winner varies (A won 14, 13 and 10 times);
+    - the loser returns `$null` and makes no VM call; its only table write, if any, is a
+      lock insert that conflicts;
+    - each VM has exactly 1 `InstallPatches`, and vm2 has exactly 1 `RestartVm`.
+  - T046 C1 free race (both jobs start at once), 20/20 in each run. Completed/null splits:
+    7/13, 12/8 and 7/13.
+  - Mutation check: disabling the `ActiveElsewhere` guard makes the gated C1 test fail. The
+    free-race test still passes without the guard, so it is a smoke test only.
+  - Disabling `ConvertTo-RedactedText` makes 4 Redaction tests fail.
+  - `Invoke-ScriptAnalyzer -Path src\insub-maintenance -Recurse -Settings
+    src\insub-maintenance\PSScriptAnalyzerSettings.psd1`: 0 findings. There were 3 in new
+    test files: an unused discovery variable and two test helpers without ShouldProcess.
+  - Nothing touched Azure. Parallel runspaces run only against the fake.
+- T046 also covers:
+  - lease expiry: B takes over with `TableReplace` and installs only the unfinished VM; A
+    loses its lock, warns and starts no VM;
+  - a completed run ticked again;
+  - a tag moved mid-window;
+  - a service restart with an `install` marker;
+  - a crash after `RebootIssuedAt` (0 extra restarts);
+  - SC-006 over 20 seeded crash points;
+  - FR-021 after 3 skipped weeks;
+  - overlapping runs.
+- T047 results (50 VMs, 40-minute installs):
+  - `ThrottleLimit` 1: 5 `succeeded` and 45 `notReached`, with every install starting by
+    05:15. The next window patches the next 5 VMs.
+  - `ThrottleLimit` 4: two blocked installs are reached at the same time, and all 50 VMs
+    succeed when installs are instant.
+- Deviations:
+  1. **Resume is keyed on an existing in-progress `run` row**, not on `TakenOver`. After any
+     lock acquisition the `run` row is read again. Completed means release the lock and
+     return the row. Present means resume. `TakenOver` with no `run` row starts a new run.
+  2. **A pinned revision that fails re-verification** writes no record. The job warns,
+     releases the lock and returns `$null`.
+  3. **`notReached` rows use stage `null`** and reason `window ended`. The cutoff is checked
+     per VM, just before its work starts.
+  4. **Sequential mode** is used when `ThrottleLimit` ≤ 1 or at most 1 VM is eligible.
+  5. **A parallel worker error stops the run** without releasing the lock, like a sequential
+     crash. A later tick resumes once the lease expires.
+  6. **`Update-RunLock` retries** up to 20 times on 412 while this job still holds the lock,
+     because 10 workers renew the same row.
+  7. **Progress markers carry `PendingInScopeBefore`, `UpdatesApplied` and `Action`.** A
+     resumed reboot marker can then finish the VM with `Complete-VmRestart` and report the
+     original action without restarting it.
+  8. **`HeldByOther` returns the `skipped` record.** The runbook prints "skipped (previous
+     run active)".
+  9. **Fake changes:**
+     - Block faults with gates (`Wait-FakeGate`, `Open-FakeGate`);
+     - adapter `Label`s on log entries;
+     - an atomic `Add-FakeTime`;
+     - install minutes are charged only when patches are applied.
+     The fake clock is shared and additive, so parallel installs inflate it. That is a fake
+     artifact.
+  10. **T053 added redaction (FR-016).** Without it, Azure error text flowed into
+      vm-result reasons and thrown errors unchanged.
+      - `ConvertTo-RedactedText` removes bearer tokens, JWTs, URL query strings and `sig=`.
+        It is applied to vm-result reasons, to the parallel worker error, and through a
+        `trap` to every error that leaves `Invoke-MaintenanceRun`. An error that needs no
+        redaction is rethrown unchanged.
+      - The session-check failure verbose message now logs the exception type only.
+  11. **T053 scope.** "Every scenario fixture" is read as 10 fixture scenarios that cover
+      every record kind and outcome. The redaction test does not rerun each Scenario test
+      file.
+- Gaps for a human:
+  - **Run ID source on resume.** The run ID and window come from the current tag's plan,
+    while the resumed revision is pinned. A tag move that changes the window would compute
+    a different run ID.
+  - **Failed re-verification on resume** writes no audit record.
+  - **Lease versus a hung install.** An install longer than the 60-minute lease lets a
+    later tick take over and install again. The worst case is 45 + 1 + 10 minutes plus
+    assessments.
+  - **Crash near the window end.** A crash after end − 60 minutes leaves the run
+    `inProgress`, and no later tick writes `notReached` for the remaining VMs.
+  - **Crash during the final health upsert** leaves the health row stale until the next run.
+  - **Cutoff in parallel mode** applies when the VM's work starts. Queued workers check it
+    when they start, but nothing stops an install that is already running at the cutoff.
+  - **`notReached` order.** There is no fairness or rotation rule. VMs are processed in
+    `GetVms` order.
+  - **Unverified in Automation:**
+    - whether the Az context reaches `ForEach-Object -Parallel` runspaces (the runbook uses
+      `Disable-AzContextAutosave -Scope Process`, and each runspace connects itself);
+    - whether the module imports by path inside Automation runspaces;
+    - lock renewal contention with 10 workers against real ETags.
+  - **Free-race C1 test** isn't discriminating. Only the gated test proves the guard.
+- R18 and `contracts/operator-role.md` impact, for T057:
+  - No new Azure action or permission. Table operations are unchanged:
+    Get, Insert, Replace, Upsert and Query. Resume adds a `vmresults` partition query.
+  - New behaviour and failure modes:
+    - an insert-only `skipped` run record and health update while another run holds the
+      lock;
+    - `notReached` VM rows after the cutoff;
+    - up to 10 parallel runspaces, each with its own adapter and Az connection;
+    - lock-renewal retries;
+    - a worker error ends the job without releasing the lease;
+    - a lost lock ends the job with a warning;
+    - resume fetches the plan and digest index again at the pinned SHA, which adds GitHub
+      raw fetches;
+    - errors are redacted before they reach records or job output.
+  - The runbook now passes `-ThrottleLimit 10`.
+
+### `/speckit-implement` — T056 quickstart Part A and final retro (2026-11-25)
+
+**Quickstart Part A results** (Bicep CLI 0.49.2, Pester 5.2.2, PowerShell 7.6):
+
+| Step | Command | Result |
+|---|---|---|
+| A1 | `Invoke-Pester -Path src/insub-maintenance/tests/Contract` | 45 passed, 0 failed, 0 skipped |
+| A2 | `Invoke-Pester -Path src/insub-maintenance/tests` | 264 passed, 0 failed, 0 skipped |
+| A3 | `Invoke-ScriptAnalyzer -Recurse -Severity Warning,Error` | 0 findings |
+| A4 | `bicep build` / `bicep lint` on `infra/main.bicep` | both exit 0, no warnings |
+
+No tests were skipped. Part B (live runs) was not run; the experiment isn't authorized to
+touch Azure. Constitution IX's milestone gate is therefore **not met**.
+
+**T057 reconciliation**
+- R18: data role is two per-table definitions; new failure modes (lost lease, worker error,
+  redaction, two residuals); Az.Resources dependency and outbound endpoints added.
+- operator-role.md: corrected the "one definition with two assignments" option, which can't
+  meet the per-table permissions. No control-plane action changed.
+
+**Final retro: what the speedrun produced**
+- 57/57 tasks, 264 Pester tests, ~45 module files, a runbook, a VM script and Bicep, in about
+  2.5 hours of agent time across 4 implementation batches. Each batch was committed and tagged.
+- About 70 recorded implementation deviations, and roughly 30 questions for a human. Most are
+  small and some are real design gaps, especially lease vs. hung install, run ID on resume after
+  a tag move, and 404 vs. 401 for a missing plan repository.
+- Every batch found something earlier stages missed: the lock race reappearing through
+  conflict handling, a kernel-mask array bug, unredacted Azure error text, and the
+  one-definition data role claim. Implementation is still a design-review stage.
+- Mutation checks were the most valuable verification step. Disabling the `ActiveElsewhere`
+  guard fails T046's gated test, and the free-race test turned out to be a smoke test only.
+- Nothing here is proven against Azure. The riskiest unverified claims are table-scope data
+  roles, Automation PowerShell 7.4 runtime packages and Az bundle contents, the Az context in
+  `-Parallel` runspaces, and the Run Command and patch API behaviour.
+- Spec Kit fit: specify, clarify, plan and analyze added real value. Tasks were too
+  story-sliced for a pipeline-shaped service. Implement worked best in coarse, phase-sized,
+  delegated batches with a human-style verification gate. Task-by-task execution would have
+  been slower with no benefit.

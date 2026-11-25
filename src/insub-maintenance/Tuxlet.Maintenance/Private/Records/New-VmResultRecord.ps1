@@ -54,7 +54,7 @@ function New-VmResultRecord {
         $record[$key] = $Result[$key]
     }
 
-    $reason = [string]$record['reason']
+    $reason = ConvertTo-RedactedText -Text ([string]$record['reason'])
     if ([string]::IsNullOrWhiteSpace($reason)) {
         $reason = [string]$record['outcome']
     }

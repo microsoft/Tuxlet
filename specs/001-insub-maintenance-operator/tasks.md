@@ -623,7 +623,7 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
 
 **Purpose**: Overlapping runs, restarts, lost responses, 50 VMs and window cutoff.
 
-- [ ] T046 [P] Write `src/insub-maintenance/tests/Scenario/Recovery.Tests.ps1`:
+- [X] T046 [P] Write `src/insub-maintenance/tests/Scenario/Recovery.Tests.ps1`:
   - Edge "Overlapping runs": a second run with a different run ID while the lock is held gives
     a `skipped` record (RK `skipped`) with reason "previous run active".
   - **Same-window concurrent tick (C1)**: while job A holds the lease mid-run, job B ticks with
@@ -647,14 +647,14 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
     `RestartVm` per VM per run ID.
   - FR-021: missed windows are never replayed. After 3 skipped weeks, there is exactly one
     run, plus one `missed` record.
-- [ ] T047 [P] Write `src/insub-maintenance/tests/Scenario/Scale.Tests.ps1`, covering SC-010:
+- [X] T047 [P] Write `src/insub-maintenance/tests/Scenario/Scale.Tests.ps1`, covering SC-010:
   - 50 eligible fake VMs, where each install advances the fake clock by 40 minutes, with a
     4-hour window and `ThrottleLimit 1`.
   - The run starts no new VM after `windowEnd - perVmTimeout`. Every VM has exactly one result,
     and the rest are `notReached` / "window ended".
   - The next window's run picks up the `notReached` VMs.
   - Repeat with `ThrottleLimit 4` to exercise the parallel path.
-- [ ] T048 Implement resume in
+- [X] T048 Implement resume in
   `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1` and
   `Private/Patching/Invoke-VmMaintenance.ps1`, per data-model "Resume rules":
   - If `Enter-RunLock` returns `TakenOver`, re-run `Get-TrustedPlan -Revision` with the `run`
@@ -663,7 +663,7 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
   - The `RebootIssuedAt` marker means no restart: verify the power state, then assess.
   - `HeldByOther` gives an `Add-TerminalRunRecord -Kind skipped` with "previous run active".
   - `ActiveElsewhere` exits with no record (handled in T026).
-- [ ] T049 Implement the window cutoff and parallelism in
+- [X] T049 Implement the window cutoff and parallelism in
   `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1`:
   - Before starting each VM, if `Now() > windowEnd - perVmTimeoutMinutes`, write
     `notReached` / "window ended".
@@ -721,24 +721,24 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
 
 ## Phase 10: Polish and cross-cutting concerns
 
-- [ ] T053 [P] Write `src/insub-maintenance/tests/Contract/Redaction.Tests.ps1`. It runs every
+- [X] T053 [P] Write `src/insub-maintenance/tests/Contract/Redaction.Tests.ps1`. It runs every
   scenario fixture once and checks:
   - every written entity validates against its schema (additional properties are rejected);
   - no record or output stream contains `Bearer`, `eyJ` (JWT prefix), `sig=` or the fake
     SSH usernames (FR-016).
-- [ ] T054 [P] Write `src/insub-maintenance/README.md`. It covers:
+- [X] T054 [P] Write `src/insub-maintenance/README.md`. It covers:
   - purpose, with links to the spec, plan and quickstart;
   - layout;
   - how to run the tests;
   - the adapter rule;
   - a pointer to the operating record in research R18;
   - a banner: "experiment branch; not an accepted design".
-- [ ] T055 Run `Invoke-ScriptAnalyzer -Path src/insub-maintenance -Recurse -Settings
+- [X] T055 Run `Invoke-ScriptAnalyzer -Path src/insub-maintenance -Recurse -Settings
   src/insub-maintenance/PSScriptAnalyzerSettings.psd1` and fix every warning and error.
-- [ ] T056 Run quickstart.md Part A (A1–A4) through `src/insub-maintenance/tests/Invoke-Tests.ps1`
+- [X] T056 Run quickstart.md Part A (A1–A4) through `src/insub-maintenance/tests/Invoke-Tests.ps1`
   and the Bicep commands. Record the pass and fail counts, and every skipped test with its
   reason, in `specs/001-insub-maintenance-operator/speedrun-notes.md` under the retro log.
-- [ ] T057 Update `specs/001-insub-maintenance-operator/research.md` R18 (the operating record)
+- [X] T057 Update `specs/001-insub-maintenance-operator/research.md` R18 (the operating record)
   and contracts/operator-role.md if the implementation changed any action, failure mode or
   dependency.
 

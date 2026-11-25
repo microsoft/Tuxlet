@@ -171,22 +171,24 @@ function New-ScenarioFactory {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper; builds in-memory objects only.')]
     [CmdletBinding()]
     [OutputType([hashtable])]
-    param([Parameter(Mandatory)] $State)
+    param([Parameter(Mandatory)] $State, [string]$Label)
+    $arguments = @{ State = $State }
+    if ($Label) { $arguments['Label'] = $Label }
     @{
         ModulePath = (Resolve-Path (Join-Path $PSScriptRoot 'FakeAdapter.psm1')).ProviderPath
         Command    = 'New-FakeAdapter'
-        Arguments  = @{ State = $State }
+        Arguments  = $arguments
     }
 }
 
 function Invoke-ScenarioRun {
     <#
     .SYNOPSIS
-        Runs Invoke-MaintenanceRun over the fake state.
+        Runs Invoke-MaintenanceRun over the fake state. Label tags the adapter's log entries.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $State, [hashtable]$Config = (New-ScenarioConfig))
-    Invoke-MaintenanceRun -AdapterFactory (New-ScenarioFactory -State $State) -Config $Config
+    param([Parameter(Mandatory)] $State, [hashtable]$Config = (New-ScenarioConfig), [string]$Label, [int]$ThrottleLimit = 1)
+    Invoke-MaintenanceRun -AdapterFactory (New-ScenarioFactory -State $State -Label $Label) -Config $Config -ThrottleLimit $ThrottleLimit
 }
 
 function Get-ScenarioRunId {

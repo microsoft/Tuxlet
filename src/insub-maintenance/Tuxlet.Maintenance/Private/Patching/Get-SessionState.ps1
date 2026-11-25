@@ -69,7 +69,8 @@ function Get-SessionState {
         $output = [string]$Adapter.RunSessionCheck($Vm, (Get-SessionCheckScript))
     }
     catch {
-        Write-Verbose "Session check on '$($Vm['Id'])' failed: $($_.Exception.GetBaseException().Message)"
+        # Only the exception type: Run Command errors can echo VM output such as user names (FR-016).
+        Write-Verbose "Session check on '$($Vm['Id'])' failed: $($_.Exception.GetBaseException().GetType().FullName)"
         return 'unknown'
     }
     if (($Adapter.Now() - $started).TotalSeconds -gt $TimeoutSeconds) {

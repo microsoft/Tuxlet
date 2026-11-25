@@ -49,7 +49,7 @@ Describe 'Start-TuxletMaintenance runbook' {
 
     It 'signs in as the operator identity and passes the admin settings and an adapter factory' {
         Mock Invoke-MaintenanceRun {
-            $runbookTestState['Factory'] = $AdapterFactory; $runbookTestState['Config'] = $Config
+            $runbookTestState['Factory'] = $AdapterFactory; $runbookTestState['Config'] = $Config; $runbookTestState['ThrottleLimit'] = $ThrottleLimit
             @{ runId = '00000000-0000-0000-0000-000000000000:20250104T0200Z'; status = 'completed'; counts = @{ considered = 2; succeeded = 1; rebootHeld = 0; failed = 1; unverified = 0; skipped = 0; notReached = 0 } }
         }
 
@@ -57,6 +57,7 @@ Describe 'Start-TuxletMaintenance runbook' {
 
         $output | Should -Be 'Run 00000000-0000-0000-0000-000000000000:20250104T0200Z: completed; considered=2 succeeded=1 rebootHeld=0 failed=1 unverified=0 skipped=0 notReached=0'
         Should -Invoke Connect-AzAccount -Times 1 -Exactly -ParameterFilter { $Identity -and $AccountId -eq '00000000-0000-0000-0000-0000000000c1' }
+        $runbookTestState.ThrottleLimit | Should -Be 10
         $runbookTestState.Config['SubscriptionId'] | Should -Be '00000000-0000-0000-0000-000000000000'
         $runbookTestState.Config['PlanRepo'] | Should -Be 'contoso/tuxlet-plans'
         $runbookTestState.Config['DeploymentId'] | Should -Be 'tuxlet-test'

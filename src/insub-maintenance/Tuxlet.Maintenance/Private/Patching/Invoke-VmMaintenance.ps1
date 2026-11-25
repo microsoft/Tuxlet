@@ -21,9 +21,18 @@ function Invoke-VmMaintenance {
         5. A pending reboot runs the session check. 'open' or 'unknown' holds the reboot. 'none'
            writes the RebootIssuedAt marker, then issues exactly one RestartVm, then
            Complete-VmRestart waits for 'running' and re-assesses.
+
+        With -Marker (a resumed run, data-model "Resume rules"):
+        - a reboot marker (Stage 'reboot' or RebootIssuedAt set) never restarts again; it goes
+          straight to Complete-VmRestart, which waits for 'running' and assesses;
+        - an 'install' or 'assess' marker re-enters at assessing. The install runs again only if
+          in-scope updates are still pending. A VM that is no longer running is failed at the
+          marker's stage with "observed state: <state>".
     .PARAMETER RunContext
         Plain hashtable: RunId, ActingIdentity, PlanRepo, PlanRevision, TrustResult, TagOwner,
         TagDeployment. It holds no script blocks, so it can cross runspaces.
+    .PARAMETER Marker
+        The VM's progress marker row from an earlier job for this run ID, or $null.
     .OUTPUTS
         A vm-result hashtable (not yet written).
     #>
@@ -40,13 +49,22 @@ function Invoke-VmMaintenance {
         [System.Collections.IDictionary]$Plan,
 
         [Parameter(Mandatory)]
-        [System.Collections.IDictionary]$RunContext
+        [System.Collections.IDictionary]$RunContext,
+
+        [AllowNull()]
+        [System.Collections.IDictionary]$Marker
     )
 
     $runId = [string]$RunContext['RunId']
     $vmId = [string]$Vm['Id']
     $classes = [string[]]@($Plan['updateClasses'])
     $timeout = if ($Plan['perVmTimeoutMinutes']) { [int]$Plan['perVmTimeoutMinutes'] } else { 45 }
+    $markerStage = if ($null -ne $Marker) { [string]$Marker['Stage'] } else { '' }
+    $markerInt = {
+        param([string]$Name)
+        $value = if ($null -ne $Marker) { $Marker[$Name] } else { $null }
+        if ($null -eq $value -or [string]$value -eq '') { $null } else { [int]$value }
+    }
 
     $assess = {
         try {
@@ -62,8 +80,35 @@ function Invoke-VmMaintenance {
         New-VmResultRecord -RunContext $RunContext -Vm $Vm -RecordedAt $Adapter.Now() -Result $Result
     }
 
+    if ($markerStage -eq 'reboot' -or ($null -ne $Marker -and -not [string]::IsNullOrEmpty([string]$Marker['RebootIssuedAt']))) {
+        # The restart may already have been issued; issuing another would break "at most one
+        # restart per VM per run" (FR-011). Verify only.
+        $applied = & $markerInt 'UpdatesApplied'
+        $applied = if ($null -eq $applied) { 0 } else { $applied }
+        $action = [string]$Marker['Action']
+        if ($action -notin 'rebootOnly', 'patchAndReboot') {
+            $action = if ($applied -eq 0) { 'rebootOnly' } else { 'patchAndReboot' }
+        }
+        $common = @{ updatesApplied = $applied; sessionState = 'none' }
+        $verified = Complete-VmRestart -Adapter $Adapter -Vm $Vm -Plan $Plan
+        foreach ($key in $verified.Keys) {
+            $common[$key] = $verified[$key]
+        }
+        return & $finish $common $action
+    }
+    $resumed = $markerStage -in 'install', 'assess'
+
     $live = Get-VmLiveState -Adapter $Adapter -Vm $Vm
     if ($live -ne 'running') {
+        if ($resumed) {
+            return & $finish @{
+                outcome      = 'failed'
+                stage        = $markerStage
+                reason       = "observed state: $live"
+                rebootStatus = 'unknown'
+                verification = 'powerState'
+            } 'patch'
+        }
         if ($live -eq 'unknown') {
             return & $finish @{
                 outcome      = 'failed'
@@ -79,12 +124,23 @@ function Invoke-VmMaintenance {
         } 'none'
     }
 
-    $before = Get-VmOutcome -Assessment (& $assess) -Plan $Plan -PowerState 'running'
-    $pendingBefore = $before['PendingInScope']
-    $installed = -not ($before['Outcome'] -eq 'rebootRequired' -and $pendingBefore -eq 0)
+    if ($resumed) {
+        # Re-enter at assessing: an earlier job started the install, so the action is 'patch'.
+        $pendingBefore = & $markerInt 'PendingInScopeBefore'
+        $installed = $true
+        $after = Get-VmOutcome -Assessment (& $assess) -Plan $Plan -PowerState 'running'
+        $runInstall = $after['Outcome'] -ne 'unverified' -and [int]$after['PendingInScope'] -gt 0
+    }
+    else {
+        $before = Get-VmOutcome -Assessment (& $assess) -Plan $Plan -PowerState 'running'
+        $pendingBefore = $before['PendingInScope']
+        $installed = -not ($before['Outcome'] -eq 'rebootRequired' -and $pendingBefore -eq 0)
+        $runInstall = $installed
+        $after = $before
+    }
 
-    if ($installed) {
-        Set-ProgressMarker -Adapter $Adapter -RunId $runId -VmId $vmId -Stage 'install'
+    if ($runInstall) {
+        Set-ProgressMarker -Adapter $Adapter -RunId $runId -VmId $vmId -Stage 'install' -PendingInScopeBefore $pendingBefore
         $installError = $null
         try {
             $install = $Adapter.InstallPatches($Vm, $classes, [string[]]@(Get-KernelExcludeMask), $timeout)
@@ -118,7 +174,7 @@ function Invoke-VmMaintenance {
             } 'patch'
         }
 
-        Set-ProgressMarker -Adapter $Adapter -RunId $runId -VmId $vmId -Stage 'assess'
+        Set-ProgressMarker -Adapter $Adapter -RunId $runId -VmId $vmId -Stage 'assess' -PendingInScopeBefore $pendingBefore
         $after = Get-VmOutcome -Assessment (& $assess) -Plan $Plan -PowerState 'running'
 
         if ($installError -and ($after['Outcome'] -eq 'unverified' -or $after['PendingInScope'] -gt 0)) {
@@ -131,9 +187,6 @@ function Invoke-VmMaintenance {
                 verification          = if ($after['Outcome'] -eq 'unverified') { 'none' } else { 'assessment' }
             } 'patch'
         }
-    }
-    else {
-        $after = $before
     }
 
     $applied = 0
@@ -181,7 +234,8 @@ function Invoke-VmMaintenance {
     }
 
     $rebootAction = if ($applied -eq 0) { 'rebootOnly' } else { 'patchAndReboot' }
-    Set-ProgressMarker -Adapter $Adapter -RunId $runId -VmId $vmId -Stage 'reboot' -RebootIssuedAt $Adapter.Now()
+    Set-ProgressMarker -Adapter $Adapter -RunId $runId -VmId $vmId -Stage 'reboot' -RebootIssuedAt $Adapter.Now() `
+        -PendingInScopeBefore $pendingBefore -UpdatesApplied $applied -Action $rebootAction
     try {
         $null = $Adapter.RestartVm($Vm)
     }

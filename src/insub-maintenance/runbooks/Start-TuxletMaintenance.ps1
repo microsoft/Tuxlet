@@ -65,7 +65,8 @@ $factory = @{
     }
 }
 
-$record = Invoke-MaintenanceRun -AdapterFactory $factory -Config $config
+# research R10: VMs are processed in up to 10 parallel runspaces (tasks.md T049).
+$record = Invoke-MaintenanceRun -AdapterFactory $factory -Config $config -ThrottleLimit 10
 
 if ($null -eq $record) {
     Write-Output 'No run due: outside the maintenance window, already completed, or owned by another job.'
