@@ -1,0 +1,584 @@
+# Fake maintenance adapter for tests. All shared state is a tree of ConcurrentDictionary and
+# ConcurrentQueue objects, so it can cross ForEach-Object -Parallel runspaces by reference
+# (research R10). Script methods are created per runspace by New-FakeAdapter.
+
+$script:Ordinal = [System.StringComparer]::Ordinal
+$script:IgnoreCase = [System.StringComparer]::OrdinalIgnoreCase
+$script:KeySeparator = [string][char]0x1F
+
+function New-FakeMap {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test fake; builds in-memory objects only.')]
+    param([System.StringComparer]$Comparer = $script:IgnoreCase)
+    , [System.Collections.Concurrent.ConcurrentDictionary[string, object]]::new($Comparer)
+}
+
+function ConvertTo-FakeStored {
+    param([AllowNull()][object]$Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $map = New-FakeMap -Comparer $script:IgnoreCase
+        foreach ($key in @($Value.Keys)) {
+            $map[[string]$key] = ConvertTo-FakeStored -Value $Value[$key]
+        }
+        return , $map
+    }
+    if ($Value -is [string]) { return $Value }
+    if ($Value -is [System.Collections.IEnumerable]) {
+        $items = [System.Collections.Generic.List[object]]::new()
+        foreach ($item in $Value) { $items.Add((ConvertTo-FakeStored -Value $item)) }
+        return , $items.ToArray()
+    }
+    return $Value
+}
+
+function ConvertFrom-FakeStored {
+    param([AllowNull()][object]$Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $table = @{}
+        foreach ($key in @($Value.Keys)) {
+            $table[[string]$key] = ConvertFrom-FakeStored -Value $Value[$key]
+        }
+        return $table
+    }
+    if ($Value -is [string]) { return $Value }
+    if ($Value -is [System.Collections.IEnumerable]) {
+        $items = [System.Collections.Generic.List[object]]::new()
+        foreach ($item in $Value) { $items.Add((ConvertFrom-FakeStored -Value $item)) }
+        return , $items.ToArray()
+    }
+    return $Value
+}
+
+function Resolve-FakeVmId {
+    param([object]$Vm)
+    if ($Vm -is [string]) { return $Vm }
+    if ($Vm -is [System.Collections.IDictionary]) { return [string]$Vm['Id'] }
+    return [string]$Vm.Id
+}
+
+function Get-FakeVmEntry {
+    param($State, [string]$VmId)
+    $entry = $null
+    if (-not $State['Vms'].TryGetValue($VmId, [ref]$entry)) {
+        throw [System.Management.Automation.ItemNotFoundException]::new("NotFound: VM '$VmId' does not exist.")
+    }
+    $entry
+}
+
+function Get-FakeFault {
+    # Consumes and returns the first matching fault, or $null.
+    param($State, [string]$Method, [string]$Target)
+    $faults = $State['Faults']
+    [System.Threading.Monitor]::Enter($faults)
+    try {
+        foreach ($key in @($faults.Keys | Sort-Object)) {
+            $fault = $faults[$key]
+            if ($fault['Method'] -ne $Method) { continue }
+            if ($Target -notlike $fault['Target']) { continue }
+            $remaining = [int]$fault['Remaining']
+            if ($remaining -eq 0) { continue }
+            if ($remaining -gt 0) { $fault['Remaining'] = $remaining - 1 }
+            return @{ Mode = [string]$fault['Mode']; Message = [string]$fault['Message'] }
+        }
+    }
+    finally {
+        [System.Threading.Monitor]::Exit($faults)
+    }
+    $null
+}
+
+function New-FakeFaultException {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test fake; builds in-memory objects only.')]
+    param([hashtable]$Fault, [string]$Method)
+    $message = if ($Fault.Message) { $Fault.Message } else { "Injected $($Fault.Mode) fault in $Method." }
+    if ($Fault.Mode -eq 'Timeout') {
+        return [System.TimeoutException]::new($message)
+    }
+    [System.InvalidOperationException]::new($message)
+}
+
+function Write-FakeCall {
+    param($State, [string]$Method, [string]$Target, $Fault)
+    $State['Calls'].Enqueue(@{
+            Method = $Method
+            Target = $Target
+            At     = $State['Now']
+            Fault  = if ($Fault) { $Fault.Mode } else { $null }
+        })
+}
+
+function Write-FakeMutation {
+    param($State, [string]$Method, [string]$VmId, $Fault, [string]$Table, [string]$PartitionKey, [string]$RowKey)
+    $State['MutationLog'].Enqueue(@{
+            Method       = $Method
+            VmId         = $VmId
+            At           = $State['Now']
+            Table        = $Table
+            PartitionKey = $PartitionKey
+            RowKey       = $RowKey
+            Fault        = if ($Fault) { $Fault.Mode } else { $null }
+        })
+}
+
+function New-FakeETag {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test fake; builds in-memory objects only.')]
+    param()
+    'W/"{0}"' -f [guid]::NewGuid().ToString('N')
+}
+
+function Get-FakeTableKey {
+    param([string]$PartitionKey, [string]$RowKey)
+    $PartitionKey + $script:KeySeparator + $RowKey
+}
+
+function Get-FakeTable {
+    param($State, [string]$Table)
+    , $State['Tables'].GetOrAdd($Table, (New-FakeMap -Comparer $script:Ordinal))
+}
+
+function Assert-FakeEntity {
+    param($Entity)
+    if ($Entity -isnot [System.Collections.IDictionary] -or
+        [string]::IsNullOrEmpty([string]$Entity['PartitionKey']) -or
+        $null -eq $Entity['RowKey']) {
+        throw [System.ArgumentException]::new('Entity must be a dictionary with PartitionKey and RowKey.')
+    }
+}
+
+function New-FakeStoredEntity {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test fake; builds in-memory objects only.')]
+    param($Entity)
+    $stored = ConvertTo-FakeStored -Value $Entity
+    $null = $stored.TryRemove('ETag', [ref]$null)
+    $stored['ETag'] = New-FakeETag
+    , $stored
+}
+
+function New-FakeState {
+    <#
+    .SYNOPSIS
+        Creates the shared fake state: clock, identity, subscription tags, VMs, HTTP routes,
+        tables, faults, the mutation log and the call log.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test fake; builds in-memory objects only.')]
+    [CmdletBinding()]
+    param(
+        [DateTimeOffset]$Now = [DateTimeOffset]::new(2026, 11, 28, 3, 0, 0, [TimeSpan]::Zero),
+        [string]$Identity = '00000000-0000-0000-0000-0000000000a1'
+    )
+
+    $state = New-FakeMap
+    $state['Now'] = $Now
+    $state['Identity'] = $Identity
+    $state['SubscriptionTags'] = New-FakeMap
+    $state['Vms'] = New-FakeMap
+    $state['HttpRoutes'] = New-FakeMap -Comparer $script:Ordinal
+    $state['Tables'] = New-FakeMap -Comparer $script:Ordinal
+    $state['Faults'] = New-FakeMap -Comparer $script:Ordinal
+    $state['MutationLog'] = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
+    $state['Calls'] = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
+    , $state
+}
+
+function Add-FakeVm {
+    <#
+    .SYNOPSIS
+        Adds a VM to the fake state. PendingPatches are hashtables with Name, Classification and
+        RequiresReboot.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] $State,
+        [Parameter(Mandatory)] [string]$Id,
+        [string]$PowerState = 'running',
+        [hashtable]$Tags = @{},
+        [hashtable]$ImageReference = @{ Publisher = 'Canonical'; Offer = '0001-com-ubuntu-server-jammy'; Sku = '22_04-lts-gen2' },
+        [string]$PatchMode = 'ImageDefault',
+        [hashtable[]]$PendingPatches = @(),
+        [bool]$RebootPending = $false,
+        [int]$SshSessions = 0
+    )
+
+    $segments = $Id.Trim('/').Split('/')
+    $rgIndex = [Array]::FindIndex($segments, [Predicate[string]] { param($s) $s -eq 'resourceGroups' })
+
+    $vm = New-FakeMap
+    $vm['Id'] = $Id
+    $vm['Name'] = $segments[-1]
+    $vm['ResourceGroup'] = if ($rgIndex -ge 0 -and $rgIndex + 1 -lt $segments.Length) { $segments[$rgIndex + 1] } else { $null }
+    $vm['PowerState'] = $PowerState
+    $vm['Tags'] = ConvertTo-FakeStored -Value $Tags
+    $vm['ImageReference'] = ConvertTo-FakeStored -Value $ImageReference
+    $vm['PatchMode'] = $PatchMode
+    $patches = New-FakeMap
+    foreach ($patch in $PendingPatches) {
+        $patches[[string]$patch.Name] = ConvertTo-FakeStored -Value @{
+            Name           = [string]$patch.Name
+            Classification = [string]$patch.Classification
+            RequiresReboot = [bool]$patch.RequiresReboot
+        }
+    }
+    $vm['PendingPatches'] = $patches
+    $vm['RebootPending'] = $RebootPending
+    $vm['SshSessions'] = $SshSessions
+    $vm['BootCount'] = 0
+    $State['Vms'][$Id] = $vm
+    , $vm
+}
+
+function Add-FakeFault {
+    <#
+    .SYNOPSIS
+        Injects a fault. Target is a -like pattern over the call target: the VM ID for VM
+        methods, the URL for HttpGet, and '<table>/<pk>/<rk>' (or '<table>/<pk>' for TableQuery)
+        for table methods. Count -1 means always.
+    .DESCRIPTION
+        Modes: Throw (fails before applying), Timeout (throws System.TimeoutException before
+        applying) and ApplyThenThrow (applies, then throws, simulating a lost response).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] $State,
+        [Parameter(Mandatory)] [string]$Method,
+        [string]$Target = '*',
+        [Parameter(Mandatory)] [ValidateSet('Throw', 'Timeout', 'ApplyThenThrow')] [string]$Mode,
+        [int]$Count = -1,
+        [string]$Message
+    )
+
+    $faults = $State['Faults']
+    [System.Threading.Monitor]::Enter($faults)
+    try {
+        $key = 'f{0:d6}' -f $faults.Count
+        $faults[$key] = ConvertTo-FakeStored -Value @{
+            Method    = $Method
+            Target    = $Target
+            Mode      = $Mode
+            Remaining = $Count
+            Message   = $Message
+        }
+    }
+    finally {
+        [System.Threading.Monitor]::Exit($faults)
+    }
+}
+
+function Set-FakeHttpRoute {
+    <#
+    .SYNOPSIS
+        Sets the response for an exact URL. Unknown URLs return 404 with an empty body.
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'Text')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test fake; changes in-memory state only.')]
+    param(
+        [Parameter(Mandatory)] $State,
+        [Parameter(Mandatory)] [string]$Url,
+        [int]$Status = 200,
+        [Parameter(ParameterSetName = 'Bytes')] [byte[]]$Bytes,
+        [Parameter(ParameterSetName = 'Text')] [string]$Text = '',
+        [hashtable]$Headers = @{}
+    )
+
+    $body = if ($PSCmdlet.ParameterSetName -eq 'Bytes') { $Bytes } else { [System.Text.UTF8Encoding]::new($false).GetBytes($Text) }
+    if ($null -eq $body) { $body = [byte[]]::new(0) }
+    $route = New-FakeMap
+    $route['Status'] = $Status
+    $route['Bytes'] = [byte[]]$body
+    $route['Headers'] = ConvertTo-FakeStored -Value $Headers
+    $State['HttpRoutes'][$Url] = $route
+}
+
+function New-GitRefsAdvertisement {
+    <#
+    .SYNOPSIS
+        Builds a git smart-HTTP info/refs?service=git-upload-pack body (pkt-lines) as bytes.
+    .PARAMETER AnnotatedTags
+        Tag name to @(tagObjectSha, peeledCommitSha). Emits refs/tags/<name> and refs/tags/<name>^{}.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test fake; builds in-memory objects only.')]
+    [CmdletBinding()]
+    [OutputType([byte[]])]
+    param(
+        [string]$HeadSha,
+        [hashtable]$Branches = @{},
+        [hashtable]$LightweightTags = @{},
+        [hashtable]$AnnotatedTags = @{}
+    )
+
+    $refs = [System.Collections.Generic.List[string[]]]::new()
+    if ($HeadSha) { $refs.Add(@($HeadSha, 'HEAD')) }
+    foreach ($name in @($Branches.Keys | Sort-Object)) { $refs.Add(@($Branches[$name], "refs/heads/$name")) }
+    $tagNames = @(@($LightweightTags.Keys) + @($AnnotatedTags.Keys) | Sort-Object -Unique)
+    foreach ($name in $tagNames) {
+        if ($AnnotatedTags.ContainsKey($name)) {
+            $refs.Add(@($AnnotatedTags[$name][0], "refs/tags/$name"))
+            $refs.Add(@($AnnotatedTags[$name][1], "refs/tags/$name^{}"))
+        }
+        else {
+            $refs.Add(@($LightweightTags[$name], "refs/tags/$name"))
+        }
+    }
+
+    $encoding = [System.Text.UTF8Encoding]::new($false)
+    $format = { param([string]$payload) '{0:x4}{1}' -f ($encoding.GetByteCount($payload) + 4), $payload }
+    $capabilities = 'multi_ack thin-pack side-band side-band-64k ofs-delta shallow no-progress include-tag agent=git/fake'
+
+    $builder = [System.Text.StringBuilder]::new()
+    $null = $builder.Append((& $format "# service=git-upload-pack`n")).Append('0000')
+    if ($refs.Count -eq 0) {
+        $null = $builder.Append((& $format ("{0} capabilities^{{}}`0{1}`n" -f ('0' * 40), $capabilities)))
+    }
+    for ($i = 0; $i -lt $refs.Count; $i++) {
+        $line = if ($i -eq 0) { "$($refs[$i][0]) $($refs[$i][1])`0$capabilities`n" } else { "$($refs[$i][0]) $($refs[$i][1])`n" }
+        $null = $builder.Append((& $format $line))
+    }
+    $null = $builder.Append('0000')
+    , $encoding.GetBytes($builder.ToString())
+}
+
+function New-FakeAdapter {
+    <#
+    .SYNOPSIS
+        Builds a script-method adapter over a fake state. Call once per runspace.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Returns a new in-memory object only.')]
+    param(
+        [Parameter(Mandatory)] $State
+    )
+
+    $adapter = [pscustomobject]@{
+        PSTypeName = 'Tuxlet.FakeMaintenanceAdapter'
+        State      = $State
+    }
+
+    $methods = [ordered]@{
+        Now                 = {
+            [DateTimeOffset]$this.State['Now']
+        }
+        GetIdentity         = {
+            Write-FakeCall -State $this.State -Method 'GetIdentity' -Target ''
+            [string]$this.State['Identity']
+        }
+        GetSubscriptionTags = {
+            $fault = Get-FakeFault -State $this.State -Method 'GetSubscriptionTags' -Target ''
+            Write-FakeCall -State $this.State -Method 'GetSubscriptionTags' -Target '' -Fault $fault
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'GetSubscriptionTags') }
+            ConvertFrom-FakeStored -Value $this.State['SubscriptionTags']
+        }
+        GetVms              = {
+            $fault = Get-FakeFault -State $this.State -Method 'GetVms' -Target ''
+            Write-FakeCall -State $this.State -Method 'GetVms' -Target '' -Fault $fault
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'GetVms') }
+            foreach ($id in @($this.State['Vms'].Keys | Sort-Object)) {
+                $vm = $this.State['Vms'][$id]
+                @{
+                    Id             = $vm['Id']
+                    Name           = $vm['Name']
+                    ResourceGroup  = $vm['ResourceGroup']
+                    PowerState     = $vm['PowerState']
+                    Tags           = ConvertFrom-FakeStored -Value $vm['Tags']
+                    ImageReference = ConvertFrom-FakeStored -Value $vm['ImageReference']
+                    PatchMode      = $vm['PatchMode']
+                }
+            }
+        }
+        HttpGet             = {
+            param([string]$url)
+            $fault = Get-FakeFault -State $this.State -Method 'HttpGet' -Target $url
+            Write-FakeCall -State $this.State -Method 'HttpGet' -Target $url -Fault $fault
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'HttpGet') }
+            $route = $null
+            if (-not $this.State['HttpRoutes'].TryGetValue($url, [ref]$route)) {
+                return @{ Status = 404; Bytes = [byte[]]::new(0); Headers = @{} }
+            }
+            @{
+                Status  = [int]$route['Status']
+                Bytes   = [byte[]]$route['Bytes'].Clone()
+                Headers = ConvertFrom-FakeStored -Value $route['Headers']
+            }
+        }
+        InstallPatches      = {
+            param($vm, $classes, $excludeMasks, $maxMinutes)
+            $null = $maxMinutes
+            $id = Resolve-FakeVmId -Vm $vm
+            $fault = Get-FakeFault -State $this.State -Method 'InstallPatches' -Target $id
+            Write-FakeCall -State $this.State -Method 'InstallPatches' -Target $id -Fault $fault
+            Write-FakeMutation -State $this.State -Method 'InstallPatches' -VmId $id -Fault $fault
+            if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'InstallPatches') }
+            $entry = Get-FakeVmEntry -State $this.State -VmId $id
+            [System.Threading.Monitor]::Enter($entry)
+            try {
+                if ($entry['PowerState'] -ne 'running') {
+                    throw [System.InvalidOperationException]::new("VM '$id' is not running.")
+                }
+                $pending = $entry['PendingPatches']
+                foreach ($name in @($pending.Keys)) {
+                    $patch = $pending[$name]
+                    if ($patch['Classification'] -notin @($classes)) { continue }
+                    $excluded = $false
+                    foreach ($mask in @($excludeMasks)) {
+                        if ($mask -and $patch['Name'] -like $mask) { $excluded = $true; break }
+                    }
+                    if ($excluded) { continue }
+                    $null = $pending.TryRemove($name, [ref]$null)
+                    if ($patch['RequiresReboot']) { $entry['RebootPending'] = $true }
+                }
+            }
+            finally {
+                [System.Threading.Monitor]::Exit($entry)
+            }
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'InstallPatches') }
+            @{ Status = 'Succeeded' }
+        }
+        AssessPatches       = {
+            param($vm)
+            $id = Resolve-FakeVmId -Vm $vm
+            $fault = Get-FakeFault -State $this.State -Method 'AssessPatches' -Target $id
+            Write-FakeCall -State $this.State -Method 'AssessPatches' -Target $id -Fault $fault
+            if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'AssessPatches') }
+            $entry = Get-FakeVmEntry -State $this.State -VmId $id
+            [System.Threading.Monitor]::Enter($entry)
+            try {
+                $result = if ($entry['PowerState'] -ne 'running') {
+                    @{ Status = 'Failed'; AvailablePatches = @(); RebootPending = $false }
+                }
+                else {
+                    $pending = $entry['PendingPatches']
+                    @{
+                        Status           = 'Succeeded'
+                        AvailablePatches = @(foreach ($name in @($pending.Keys | Sort-Object)) {
+                                @{ Name = $pending[$name]['Name']; Classification = $pending[$name]['Classification'] }
+                            })
+                        RebootPending    = [bool]$entry['RebootPending']
+                    }
+                }
+            }
+            finally {
+                [System.Threading.Monitor]::Exit($entry)
+            }
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'AssessPatches') }
+            $result
+        }
+        RunSessionCheck     = {
+            param($vm, [string]$scriptText)
+            $null = $scriptText
+            $id = Resolve-FakeVmId -Vm $vm
+            $fault = Get-FakeFault -State $this.State -Method 'RunSessionCheck' -Target $id
+            Write-FakeCall -State $this.State -Method 'RunSessionCheck' -Target $id -Fault $fault
+            Write-FakeMutation -State $this.State -Method 'RunSessionCheck' -VmId $id -Fault $fault
+            if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'RunSessionCheck') }
+            $entry = Get-FakeVmEntry -State $this.State -VmId $id
+            if ($entry['PowerState'] -ne 'running') {
+                throw [System.InvalidOperationException]::new("VM '$id' is not running.")
+            }
+            $output = '{{"sshSessions":{0}}}' -f [int]$entry['SshSessions']
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'RunSessionCheck') }
+            $output
+        }
+        RestartVm           = {
+            param($vm)
+            $id = Resolve-FakeVmId -Vm $vm
+            $fault = Get-FakeFault -State $this.State -Method 'RestartVm' -Target $id
+            Write-FakeCall -State $this.State -Method 'RestartVm' -Target $id -Fault $fault
+            Write-FakeMutation -State $this.State -Method 'RestartVm' -VmId $id -Fault $fault
+            if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'RestartVm') }
+            $entry = Get-FakeVmEntry -State $this.State -VmId $id
+            [System.Threading.Monitor]::Enter($entry)
+            try {
+                $entry['BootCount'] = [int]$entry['BootCount'] + 1
+                $entry['RebootPending'] = $false
+            }
+            finally {
+                [System.Threading.Monitor]::Exit($entry)
+            }
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'RestartVm') }
+        }
+        GetPowerState       = {
+            param($vm)
+            $id = Resolve-FakeVmId -Vm $vm
+            $fault = Get-FakeFault -State $this.State -Method 'GetPowerState' -Target $id
+            Write-FakeCall -State $this.State -Method 'GetPowerState' -Target $id -Fault $fault
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'GetPowerState') }
+            [string](Get-FakeVmEntry -State $this.State -VmId $id)['PowerState']
+        }
+        TableGet            = {
+            param([string]$table, [string]$pk, [string]$rk)
+            $target = "$table/$pk/$rk"
+            $fault = Get-FakeFault -State $this.State -Method 'TableGet' -Target $target
+            Write-FakeCall -State $this.State -Method 'TableGet' -Target $target -Fault $fault
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'TableGet') }
+            $stored = $null
+            if ((Get-FakeTable -State $this.State -Table $table).TryGetValue((Get-FakeTableKey -PartitionKey $pk -RowKey $rk), [ref]$stored)) {
+                return ConvertFrom-FakeStored -Value $stored
+            }
+            $null
+        }
+        TableInsert         = {
+            param([string]$table, $entity)
+            Assert-FakeEntity -Entity $entity
+            $pk = [string]$entity['PartitionKey']; $rk = [string]$entity['RowKey']
+            $target = "$table/$pk/$rk"
+            $fault = Get-FakeFault -State $this.State -Method 'TableInsert' -Target $target
+            Write-FakeCall -State $this.State -Method 'TableInsert' -Target $target -Fault $fault
+            Write-FakeMutation -State $this.State -Method 'TableInsert' -Fault $fault -Table $table -PartitionKey $pk -RowKey $rk
+            if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'TableInsert') }
+            $added = (Get-FakeTable -State $this.State -Table $table).TryAdd((Get-FakeTableKey -PartitionKey $pk -RowKey $rk), (New-FakeStoredEntity -Entity $entity))
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'TableInsert') }
+            if ($added) { 'Created' } else { 'Conflict' }
+        }
+        TableReplace        = {
+            param([string]$table, $entity, [string]$etag)
+            Assert-FakeEntity -Entity $entity
+            $pk = [string]$entity['PartitionKey']; $rk = [string]$entity['RowKey']
+            $target = "$table/$pk/$rk"
+            $fault = Get-FakeFault -State $this.State -Method 'TableReplace' -Target $target
+            Write-FakeCall -State $this.State -Method 'TableReplace' -Target $target -Fault $fault
+            Write-FakeMutation -State $this.State -Method 'TableReplace' -Fault $fault -Table $table -PartitionKey $pk -RowKey $rk
+            if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'TableReplace') }
+            $map = Get-FakeTable -State $this.State -Table $table
+            $key = Get-FakeTableKey -PartitionKey $pk -RowKey $rk
+            $current = $null
+            $result = 'PreconditionFailed'
+            if ($map.TryGetValue($key, [ref]$current) -and ($etag -eq '*' -or $current['ETag'] -ceq $etag)) {
+                if ($map.TryUpdate($key, (New-FakeStoredEntity -Entity $entity), $current)) {
+                    $result = 'Replaced'
+                }
+            }
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'TableReplace') }
+            $result
+        }
+        TableUpsert         = {
+            param([string]$table, $entity)
+            Assert-FakeEntity -Entity $entity
+            $pk = [string]$entity['PartitionKey']; $rk = [string]$entity['RowKey']
+            $target = "$table/$pk/$rk"
+            $fault = Get-FakeFault -State $this.State -Method 'TableUpsert' -Target $target
+            Write-FakeCall -State $this.State -Method 'TableUpsert' -Target $target -Fault $fault
+            Write-FakeMutation -State $this.State -Method 'TableUpsert' -Fault $fault -Table $table -PartitionKey $pk -RowKey $rk
+            if ($fault -and $fault.Mode -ne 'ApplyThenThrow') { throw (New-FakeFaultException -Fault $fault -Method 'TableUpsert') }
+            (Get-FakeTable -State $this.State -Table $table)[(Get-FakeTableKey -PartitionKey $pk -RowKey $rk)] = New-FakeStoredEntity -Entity $entity
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'TableUpsert') }
+            'Upserted'
+        }
+        TableQuery          = {
+            param([string]$table, [string]$pk)
+            $target = "$table/$pk"
+            $fault = Get-FakeFault -State $this.State -Method 'TableQuery' -Target $target
+            Write-FakeCall -State $this.State -Method 'TableQuery' -Target $target -Fault $fault
+            if ($fault) { throw (New-FakeFaultException -Fault $fault -Method 'TableQuery') }
+            $rows = foreach ($stored in @((Get-FakeTable -State $this.State -Table $table).Values)) {
+                if ($stored['PartitionKey'] -ceq $pk) { ConvertFrom-FakeStored -Value $stored }
+            }
+            @($rows) | Sort-Object -Property { $_['RowKey'] } -CaseSensitive
+        }
+    }
+
+    foreach ($name in $methods.Keys) {
+        $adapter | Add-Member -MemberType ScriptMethod -Name $name -Value $methods[$name]
+    }
+    $adapter
+}
+
+Export-ModuleMember -Function New-FakeState, New-FakeAdapter, Add-FakeVm, Add-FakeFault, Set-FakeHttpRoute, New-GitRefsAdvertisement

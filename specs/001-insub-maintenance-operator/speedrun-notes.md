@@ -112,3 +112,73 @@ Notes on how well each step worked, written to inform the M1 pilot's adopt/adapt
   remediation pass, which touched 9 files. Budget for that; it was the longest stage so far.
 - Severity was useful. Constitution-mapped CRITICALs were concrete and actionable, not
   boilerplate.
+
+### `/speckit-implement` — Setup + Foundational
+
+- Scope: T001–T019 only. All 19 are checked. `pwsh -NoProfile -File src\insub-maintenance\tests\Invoke-Tests.ps1`
+  exits 0 with 73 passed, 0 failed and 0 skipped. PSScriptAnalyzer 1.25.0 with
+  `PSScriptAnalyzerSettings.psd1` reports 0 findings.
+- Bicep (T006): `bicep` was missing. `winget install --id Microsoft.Bicep -e` installed
+  **Bicep CLI 0.49.2 (b34271ac51)**. A new shell needs a PATH refresh to see it.
+- `Test-Json -SchemaFile` in PowerShell 7.6 handles draft 2020-12, including `const`, `enum`,
+  `if`/`then` and `$ref`. It does **not** enforce `"format": "date-time"`: the string
+  "not a date" passes. There is no workaround. Records get their times from
+  `ConvertTo-RecordTime`, so this matters only for hand-built records.
+- Deviations from tasks.md:
+  1. **One function per file** beats the task's single paths. `Get-VmRowKey` (T011) and
+     `Update-RunLock` and `Exit-RunLock` (T013) are in their own files.
+  2. **Added helpers**:
+     - `Test-ContractJson` returns `@{Valid;Errors}` for raw JSON text, which the trust checks
+       need.
+     - `ConvertTo-RecordTime`, `ConvertTo-TableEntity` and `ConvertFrom-TableEntity`.
+     - `Trust/Get-HttpFailure` is the shared 404/403/429/5xx classifier.
+  3. **`service=git-upload-pak` is a typo** in T014 and R6. The implementation uses the real
+     `git-upload-pack` service.
+  4. **The fake adapter has more than T008 lists.**
+     - It also exports `Add-FakeVm`, `Add-FakeFault`, `Set-FakeHttpRoute` and
+       `New-GitRefsAdvertisement`.
+     - MutationLog entries add `Table`, `PartitionKey`, `RowKey` and `Fault`.
+     - A `Calls` log records every adapter call, so T017 can check URLs.
+  5. **StrictMode is off** in the module and the fake. Under StrictMode 3, reading a missing
+     hashtable key throws, which breaks plans parsed with `-AsHashtable`.
+  6. **The adapter contract adds behavior** (T007 comment-based help):
+     - `InstallPatches` returns `@{Status}`, and a timeout throws `System.TimeoutException`.
+     - A missing VM throws `ItemNotFoundException`.
+     - Callers unwrap errors with `GetBaseException()`.
+  7. **`Add-TerminalRunRecord` checks that status matches kind.** `trust` takes
+     rejected or unavailable; `missed` and `skipped` take their own status.
+  8. **`Complete-RunRecord` throws on a stale ETag.** It does not return a result.
+  9. **`Enter-RunLock` renews on re-entry.** If the same holder calls it again with the same
+     run ID while the lock is unexpired, it renews and returns `Acquired`. The task doesn't
+     list this case.
+  10. **Unlisted HTTP statuses are `unavailable`.** This covers 401, a 403 without rate-limit
+      headers and other 4xx. A malformed ref advertisement is also `unavailable`.
+  11. **Extra files**:
+      - `src/insub-maintenance/.gitattributes` (`samples/*.json -text`), so `core.autocrlf`
+        cannot break the sample digest;
+      - `.gitkeep` files in empty directories;
+      - an extra `tests/Unit/AdapterBoundary.Tests.ps1`, which enforces the adapter-only rule
+        for Az, web cmdlets and the clock.
+  12. **The manifest exports functions that don't exist yet.** `FunctionsToExport` lists the
+      three planned Public functions; the loader exports only Public files that exist.
+- Gaps for a human:
+  - **Trust classification conflict**:
+    - R6 and T014 say a 404 means `untrusted` (wrong repo or tag).
+    - quickstart B4 expects a nonexistent repository to be `unavailable`.
+    - GitHub returns 401, not 404, for a nonexistent or private repository's `info/refs`, so
+      the live result would be `unavailable` (deviation 10).
+    - Decide which is intended.
+  - **Same-run insert race.** On an insert `Conflict` or a replace `PreconditionFailed`, the
+    lock returns `HeldByOther`, as T013 requires, even when the winner holds the same run ID.
+    The orchestrator would then write a "previous run active" `skipped` record into that
+    run's own partition. `ActiveElsewhere` is probably the correct answer for a same-run race.
+  - **Nested `counts` in Table storage.** Azure Table storage can't hold the nested `counts`
+    object on the run record. The real adapter (T027) must flatten or serialize it. The fake
+    stores it nested.
+  - **`format: date-time` is not enforced.** See the `Test-Json` note above.
+  - **`InstallPatches` timeout is unspecified.** The design doesn't define its return shape or
+    timeout behavior. The contract above fills the gap; confirm it before T027.
+  - **`Get-RunCounts` breaks the singular-noun rule.** The name from tasks.md triggers
+    `PSUseSingularNouns`, which is suppressed with a justification.
+- Environment note: PSScriptAnalyzer was installed from the `azure-powershell` feed proxy
+  because PSGallery isn't registered on this machine.

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/microsoft/Tuxlet/specs/001-insub-maintenance-operator/contracts/vm-result.schema.json",
+  "title": "Tuxlet VM maintenance result (audit entry)",
+  "description": "Exactly one per VM considered by a run (table 'vmresults', PartitionKey=runId, RowKey=sha256(lower(vmId))). Carries every FR-015 field. Contains no secrets and no VM content beyond update and reboot metadata (FR-016).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "runId", "recordedAt", "actingIdentity", "trustResult", "vmId", "action", "outcome", "reason", "updatesApplied", "kernelUpdatesWithheld", "rebootStatus", "verification"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "runId": { "type": "string" },
+    "recordedAt": { "type": "string", "format": "date-time" },
+    "actingIdentity": { "type": "string", "minLength": 1 },
+    "planRepo": { "type": ["string", "null"] },
+    "planRevision": { "type": ["string", "null"] },
+    "trustResult": { "enum": ["trusted"] },
+    "vmId": { "type": "string", "pattern": "^/subscriptions/.+/providers/Microsoft\\.Compute/virtualMachines/[^/]+$" },
+    "ownerId": { "type": ["string", "null"] },
+    "deploymentId": { "type": ["string", "null"] },
+    "action": { "enum": ["none", "patch", "patchAndReboot", "rebootOnly"] },
+    "outcome": { "enum": ["succeeded", "rebootHeld", "failed", "unverified", "skipped", "notReached"] },
+    "stage": { "enum": ["eligibility", "install", "assess", "verify", "sessionCheck", "reboot", null] },
+    "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "updatesApplied": { "type": "integer", "minimum": 0 },
+    "kernelUpdatesWithheld": { "type": "integer", "minimum": 0 },
+    "rebootStatus": { "enum": ["notRequired", "rebooted", "held", "failed", "unknown"] },
+    "sessionState": { "enum": ["none", "open", "unknown", "notChecked"] },
+    "verification": { "enum": ["assessment", "powerState", "none"] }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "outcome": { "const": "succeeded" } } },
+      "then": { "properties": { "verification": { "const": "assessment" }, "rebootStatus": { "enum": ["notRequired", "rebooted"] } } }
+    },
+    {
+      "if": { "properties": { "outcome": { "const": "rebootHeld" } } },
+      "then": { "properties": { "rebootStatus": { "const": "held" }, "sessionState": { "enum": ["open", "unknown"] } }, "required": ["sessionState"] }
+    },
+    {
+      "if": { "properties": { "outcome": { "const": "failed" } } },
+      "then": { "required": ["stage"], "properties": { "stage": { "type": "string" } } }
+    }
+  ]
+}

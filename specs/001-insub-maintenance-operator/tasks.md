@@ -37,26 +37,26 @@ label.
 
 **Purpose**: Project skeleton, tooling and samples.
 
-- [ ] T001 Create the directory tree from plan.md "Source Code" under `src/insub-maintenance/`:
+- [X] T001 Create the directory tree from plan.md "Source Code" under `src/insub-maintenance/`:
   - `Tuxlet.Maintenance/{Public,Private/{Trust,Schedule,Eligibility,Patching,Records,Adapters},Schemas}`;
   - `runbooks/vm-scripts`;
   - `infra`;
   - `samples`;
   - `tests/{Unit,Contract,Scenario,Fakes}`.
-- [ ] T002 Create the module manifest and loader:
+- [X] T002 Create the module manifest and loader:
   - `src/insub-maintenance/Tuxlet.Maintenance/Tuxlet.Maintenance.psd1`, with
     `PowerShellVersion = '7.4'`, no `RequiredModules` (the Az modules are imported lazily by the
     Azure adapter only), and `FunctionsToExport` set to the Public function names.
   - `src/insub-maintenance/Tuxlet.Maintenance/Tuxlet.Maintenance.psm1`, which dot-sources
     `Private/**/*.ps1`, then `Public/*.ps1`, and sets `$script:SchemaRoot` to `Schemas/`.
-- [ ] T003 [P] Create `src/insub-maintenance/PSScriptAnalyzerSettings.psd1` (default rules,
+- [X] T003 [P] Create `src/insub-maintenance/PSScriptAnalyzerSettings.psd1` (default rules,
   Severity Warning and Error) and `src/insub-maintenance/tests/Invoke-Tests.ps1`. The runner:
   - imports Pester 5.2 or later;
   - runs `tests/Unit`, `tests/Contract` and `tests/Scenario` with `-Output Detailed`;
   - exits 1 if any test fails.
-- [ ] T004 [P] Copy every `specs/001-insub-maintenance-operator/contracts/*.schema.json`,
+- [X] T004 [P] Copy every `specs/001-insub-maintenance-operator/contracts/*.schema.json`,
   byte-identical, to `src/insub-maintenance/Tuxlet.Maintenance/Schemas/`.
-- [ ] T005 [P] Create `src/insub-maintenance/samples/plan.json`. It must be valid against
+- [X] T005 [P] Create `src/insub-maintenance/samples/plan.json`. It must be valid against
   `maintenance-plan.schema.json`, with these values:
   - `planId` `linux-patching-m1`;
   - `maxIntervalDays` 7;
@@ -70,7 +70,7 @@ label.
   Create `src/insub-maintenance/samples/digests.json` with one entry:
   `path` `plans/linux-patching.json` and `sha256` set to the lowercase hex SHA-256 of
   `samples/plan.json`'s raw bytes.
-- [ ] T006 [P] Make sure the standalone Bicep CLI is available (`bicep --version`). If it is
+- [X] T006 [P] Make sure the standalone Bicep CLI is available (`bicep --version`). If it is
   missing, install it with `winget install Microsoft.Bicep` (research R16), and record the
   version in `specs/001-insub-maintenance-operator/speedrun-notes.md`.
 
@@ -83,7 +83,7 @@ lock and core plan trust. Every story needs these.
 
 **⚠️ CRITICAL**: No user story work starts until this phase is complete.
 
-- [ ] T007 Define the adapter contract in
+- [X] T007 Define the adapter contract in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Adapters/Assert-MaintenanceAdapter.ps1`.
   - It throws unless the object has all of these script methods: `Now()`, `GetIdentity()`,
     `GetSubscriptionTags()`, `GetVms()`, `HttpGet(url)`, `InstallPatches(vm, classes,
@@ -97,7 +97,7 @@ lock and core plan trust. Every story needs these.
     - `TableInsert` returns `'Created'|'Conflict'`.
     - `TableReplace` returns `'Replaced'|'PreconditionFailed'`.
     - `TableGet` returns the entity with `ETag`, or `$null`.
-- [ ] T008 Implement the fake adapter in
+- [X] T008 Implement the fake adapter in
   `src/insub-maintenance/tests/Fakes/FakeAdapter.psm1`, with two functions: `New-FakeState`
   and `New-FakeAdapter -State`.
   - **State**: one .NET object built only from `ConcurrentDictionary` and `ConcurrentQueue`, so
@@ -125,12 +125,12 @@ lock and core plan trust. Every story needs these.
   - **MutationLog**: a thread-safe list of `@{ Method; VmId; At }` entries for
     `InstallPatches`, `RestartVm`, `RunSessionCheck`, `TableInsert`, `TableReplace` and
     `TableUpsert`.
-- [ ] T009 [P] Implement `Test-ContractRecord -Name <schema> -Record <hashtable>` in
+- [X] T009 [P] Implement `Test-ContractRecord -Name <schema> -Record <hashtable>` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Records/Test-ContractRecord.ps1`.
   - It converts the record to JSON and validates it with
     `Test-Json -SchemaFile $script:SchemaRoot/<Name>.schema.json`.
   - On failure it throws with the validation errors. Records are never written unvalidated.
-- [ ] T010 [P] Implement window handling in
+- [X] T010 [P] Implement window handling in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Schedule/`, one function per file:
   - **`ConvertFrom-WindowSetting`** parses `<Day> <HH:mm> <N>h UTC`, where Day is `Sun`–`Sat`
     and "`N` is from 1 to 8". It returns a window object or `$null`.
@@ -140,12 +140,12 @@ lock and core plan trust. Every story needs these.
     default window".
   - **`Get-WindowOccurrence -Window -Now`** returns `@{ Start; End }`, "the most recent window
     start that is ≤ now and has start + duration > now", or `$null`.
-- [ ] T011 [P] Implement the key helpers in
+- [X] T011 [P] Implement the key helpers in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Schedule/Get-RunId.ps1`:
   - `Get-RunId -SubscriptionId -Start` returns
     `{subscriptionId}:{windowStartUtc:yyyyMMddTHHmmZ}`.
   - `Get-VmRowKey -VmId` returns "the hex SHA-256 of the lowercased VM resource ID".
-- [ ] T012 Implement the record store in
+- [X] T012 Implement the record store in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Records/`, per data-model "Maintenance run":
   - `Add-VmResult` inserts into `vmresults` (PK = runId, RK = Get-VmRowKey). `Conflict`
     counts as idempotent success and returns `'Exists'`.
@@ -162,7 +162,7 @@ lock and core plan trust. Every story needs these.
   Every contract write (`run`, `trust`, `missed`, `skipped`, `health` and `vmresults`) calls
   `Test-ContractRecord` first. Lock and progress rows are internal and are not validated
   (data-model "Internal rows"). Depends on T009 and T011.
-- [ ] T013 Implement the lock in
+- [X] T013 Implement the lock in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Records/Enter-RunLock.ps1`, per research R8.
   - The lock row is in `runs`, with PK = `lock` and RK = `subscription`. Its fields are
     `runId`, `holderId`, `acquiredAt`, `heartbeatAt` and `expiresAt`.
@@ -175,15 +175,15 @@ lock and core plan trust. Every story needs these.
   - `Update-RunLock -HolderId` renews the lease with `If-Match`. It returns `$false` if the
     ETag or the holder changed.
   - `Exit-RunLock` sets `expiresAt` to now.
-- [ ] T014 Implement `Resolve-PlanRevision -Adapter -Repo -Tag` in
+- [X] T014 Implement `Resolve-PlanRevision -Adapter -Repo -Tag` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Trust/Resolve-PlanRevision.ps1`.
-  - It calls `GET https://github.com/{repo}.git/info/refs?service=git-upload-pak` and parses
+  - It calls `GET https://github.com/{repo}.git/info/refs?service=git-upload-pack` and parses
     the pkt-line ref advertisement. For an annotated tag, it uses the peeled line
     `refs/tags/{tag}^{}`; otherwise `refs/tags/{tag}`. No REST API is used (research R6).
   - It returns `@{ Result = 'ok'; Sha }`, or a failure classified per research R6:
     - a tag missing from the advertisement, or a 404, is `untrusted` / `tag not found`;
     - transport errors, 5xx, 429, and 403 with rate-limit headers are `unavailable`.
-- [ ] T015 Implement `Get-TrustedPlan -Adapter -Pin [-Revision <sha>]` in
+- [X] T015 Implement `Get-TrustedPlan -Adapter -Pin [-Revision <sha>]` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Trust/Get-TrustedPlan.ps1`, per research R6.
   It returns `@{ TrustResult; TrustReason; Revision; Digest; Plan }`. It caches nothing and
   never falls back (FR-006). When `-Revision` is given, which happens on resume (research R9),
@@ -201,13 +201,13 @@ lock and core plan trust. Every story needs these.
   7. Parse the plan as UTF-8 JSON and validate it against `maintenance-plan`. A failure here is
      `invalid`.
   8. Apply the default `perVmTimeoutMinutes = 45`.
-- [ ] T016 [P] Write `src/insub-maintenance/tests/Unit/Schedule.Tests.ps1`. It covers:
+- [X] T016 [P] Write `src/insub-maintenance/tests/Unit/Schedule.Tests.ps1`. It covers:
   - window parsing (valid, invalid day, N = 0 and N = 9);
   - an administrator window rejected when `maxIntervalDays` is 3;
   - occurrence inside, before and after a window, and across a week boundary;
   - run ID format;
   - VM row key stability under case changes.
-- [ ] T017 [P] Write `src/insub-maintenance/tests/Unit/Trust.Tests.ps1`. It covers every
+- [X] T017 [P] Write `src/insub-maintenance/tests/Unit/Trust.Tests.ps1`. It covers every
   `Get-TrustedPlan` outcome, using fake HTTP routes:
   - trusted;
   - no pin;
@@ -222,7 +222,7 @@ lock and core plan trust. Every story needs these.
   - 503 and rate-limited 403, both `unavailable`.
 
   It also asserts that no URL contains anything other than the resolved SHA.
-- [ ] T018 [P] Write `src/insub-maintenance/tests/Unit/Records.Tests.ps1`. It covers:
+- [X] T018 [P] Write `src/insub-maintenance/tests/Unit/Records.Tests.ps1`. It covers:
   - insert then re-insert returning `Exists`;
   - an invalid record rejected before any `TableInsert`;
   - lock and progress rows written without schema validation;
@@ -231,7 +231,7 @@ lock and core plan trust. Every story needs these.
   - each `Enter-RunLock` result: Acquired, TakenOver, ActiveElsewhere, HeldByOther, and a
     replace race returning HeldByOther;
   - `Update-RunLock` returning `$false` after another holder takes over.
-- [ ] T019 [P] Write `src/insub-maintenance/tests/Contract/Contracts.Tests.ps1`, per quickstart
+- [X] T019 [P] Write `src/insub-maintenance/tests/Contract/Contracts.Tests.ps1`, per quickstart
   A1. It checks that:
   - the samples validate;
   - the digest matches the sample plan;

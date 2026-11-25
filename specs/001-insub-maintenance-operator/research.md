@@ -121,7 +121,7 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
      `PlanPath` and `DigestIndexPath`. The template sets them at deployment, and only an
      administrator changes them.
   2. **Resolve.** Read the tag from git's smart-HTTP ref advertisement:
-     `GET https://github.com/{repo}.git/info/refs?service=git-upload-pak`. Parse the pkt-line
+     `GET https://github.com/{repo}.git/info/refs?service=git-upload-pack`. Parse the pkt-line
      response for `refs/tags/{tag}`. For an annotated tag, the peeled line
      `refs/tags/{tag}^{}` gives the commit SHA, so no second request is needed. A tag missing
      from the advertisement is `untrusted` / `tag not found`.

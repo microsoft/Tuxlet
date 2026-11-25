@@ -1,0 +1,2 @@
+# The sample digest covers raw bytes, so the sample files must not get line-ending conversion.
+samples/*.json -text
