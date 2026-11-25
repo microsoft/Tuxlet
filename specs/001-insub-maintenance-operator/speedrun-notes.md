@@ -74,3 +74,19 @@ Notes on how well each step worked, written to inform the M1 pilot's adopt/adapt
   - whether `InstallPatches` honors `PackageNameMaskToExclude` for metapackage dependencies;
   - Azure Linux 3 support;
   - whether Run Command polling needs `locations/operations/read`.
+
+### `/speckit-tasks` (2026-11-25)
+
+- 57 tasks: Setup 6, Foundational 13, US1 9, US2 3, US3 4, US4 6, US5 4, Durability 4,
+  Infrastructure 3, Polish 5. 30 tasks are marked [P].
+- Tests were included because constitution IX makes them mandatory. The template treats tests
+  as optional by default, which conflicts with our constitution. Worth adapting the template.
+- Writing tasks exposed another design gap: the window depends on the plan, so after a trust
+  failure there is no window to derive a run ID from. The rule was added to `data-model.md`.
+  That is the third stage in a row to find a gap in the stage before it.
+- Template friction:
+  - The user-story-first structure fights a pipeline-shaped service. US1 needs trust, US1
+    eligibility and a placeholder reboot path, which later stories replace. Cross-cutting
+    phases (durability, infrastructure) don't have story labels.
+  - Hot-spot files: the orchestrator is touched by 6 tasks. The "[P]" promise is weaker than it
+    looks.

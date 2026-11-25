@@ -124,6 +124,18 @@ inProgress ──window ends, resumed after──▶ completed (unstarted VMs = 
 `rejected` is used for both `untrusted` and `invalid` trust results. The trust result itself
 keeps the distinction.
 
+**Trust is evaluated first, on every tick.** The effective window depends on the plan, so the
+service cannot know whether a run is due until it trusts the plan. When trust fails:
+
+1. Pick the run ID:
+   - If the administrator window tag parses, use that window's occurrence. Skip the
+     maximum-interval check, because the plan is not trusted.
+   - Otherwise use the UTC day: `{subscriptionId}:{yyyyMMdd}T0000Z`.
+   - If neither gives a run ID, no run record is written.
+2. Write the `rejected` or `unavailable` run record insert-only, so there is at most one per
+   window occurrence or day.
+3. Update the health row on every tick.
+
 ### VM maintenance result (audit entry)
 
 [vm-result.schema.json](contracts/vm-result.schema.json). Table `vmresults`, with PartitionKey =

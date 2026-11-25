@@ -40,10 +40,10 @@ pwsh -NoProfile -Command "Invoke-Pester -Path src/insub-maintenance/tests -Outpu
 
 | Suite | Spec coverage |
 |---|---|
-| `US1.LaptopOffRun.Tests.ps1` | Story 1 scenarios 1–4, FR-014 |
+| `US1.LaptopOffRun.Tests.ps1` | Story 1 scenarios 1–4, FR-012–FR-014 (kernel exclusion and withheld count) |
 | `US2.PlanTrust.Tests.ps1` | Story 2 scenarios 1–4, edge case "Tag moved", FR-004–FR-006 |
 | `US3.Eligibility.Tests.ps1` | Story 3 scenarios 1–5, FR-007–FR-009, edge cases for settings, setup and attribution |
-| `US4.RebootHold.Tests.ps1` | Story 4 scenarios 1–5, FR-010–FR-012 |
+| `US4.RebootHold.Tests.ps1` | Story 4 scenarios 1–5, FR-010, FR-011 |
 | `US5.Health.Tests.ps1` | Story 5 scenarios 1–2, FR-020, missed-run derivation |
 | `Recovery.Tests.ps1` | FR-003, FR-021, SC-006 (injected restarts, 409/412, lost responses, overlapping runs) |
 | `Scale.Tests.ps1` | FR-023, SC-010 (50 fake VMs, short window, not-reached carry-over) |
