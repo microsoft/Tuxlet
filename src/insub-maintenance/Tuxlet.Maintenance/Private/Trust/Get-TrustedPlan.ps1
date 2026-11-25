@@ -55,12 +55,24 @@ function Get-TrustedPlan {
     }
     $result['Revision'] = $sha
 
+    # FR-006: there is deliberately no cache and no fallback. Every tick fetches the plan and the
+    # index again at the commit resolved on this tick, so a moved, deleted or unreachable tag can
+    # never reuse a plan that was trusted earlier. Both fetches must use that exact immutable
+    # commit SHA; a branch or tag name in the URL would let the content change between them.
+    if ($sha -cnotmatch '^[0-9a-f]{40}$') {
+        return & $fail 'untrusted' 'revision mismatch'
+    }
+    $revisionPrefix = "https://raw.githubusercontent.com/$repo/$($result['Revision'])/"
+
     $escapePath = { param([string]$Path) (($Path.Trim('/') -split '/') | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/' }
     $fetched = @{}
     foreach ($item in @(
             @{ Name = 'plan'; Path = $planPath; NotFound = 'plan not found' },
             @{ Name = 'index'; Path = $indexPath; NotFound = 'digest index not found' })) {
         $url = "https://raw.githubusercontent.com/$repo/$sha/$(& $escapePath $item.Path)"
+        if (-not $url.StartsWith($revisionPrefix, [StringComparison]::Ordinal)) {
+            return & $fail 'untrusted' 'revision mismatch'
+        }
         try {
             $response = $Adapter.HttpGet($url)
         }

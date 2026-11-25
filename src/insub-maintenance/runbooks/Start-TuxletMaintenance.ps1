@@ -1,0 +1,87 @@
+#Requires -Version 7.4
+<#
+.SYNOPSIS
+    Azure Automation entry point for the hourly Tuxlet maintenance tick.
+.DESCRIPTION
+    Runs as the operator user-assigned managed identity. Reads the administrator's Automation
+    variables (contracts/admin-settings.md), then calls Invoke-MaintenanceRun with an adapter
+    factory that names the exported New-AzureAdapter, so every runspace builds its own Azure
+    adapter (research R10).
+
+    Writes one summary line and never writes a token. Throws when the plan is rejected or
+    unavailable, so the Automation job shows Failed.
+
+    The subscription is the operator identity's Az context after sign-in; the identity is
+    scoped to the one subscription it maintains.
+#>
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+
+function Get-OptionalAutomationVariable {
+    param([Parameter(Mandatory)] [string]$Name)
+
+    try {
+        Get-AutomationVariable -Name $Name
+    }
+    catch {
+        $null
+    }
+}
+
+$operatorClientId = Get-AutomationVariable -Name 'OperatorClientId'
+$null = Disable-AzContextAutosave -Scope Process
+$null = Connect-AzAccount -Identity -AccountId $operatorClientId
+
+$subscriptionId = [string](Get-AzContext).Subscription.Id
+if (-not $subscriptionId) {
+    throw 'The operator identity has no subscription in its Az context.'
+}
+
+$config = @{
+    SubscriptionId  = $subscriptionId
+    PlanRepo        = Get-AutomationVariable -Name 'PlanRepo'
+    PlanTag         = Get-AutomationVariable -Name 'PlanTag'
+    PlanPath        = Get-AutomationVariable -Name 'PlanPath'
+    DigestIndexPath = Get-AutomationVariable -Name 'DigestIndexPath'
+    DeploymentId    = Get-AutomationVariable -Name 'DeploymentId'
+}
+foreach ($name in 'TagOwner', 'TagDeployment', 'TagSetupState') {
+    $value = Get-OptionalAutomationVariable -Name $name
+    if ($value) {
+        $config[$name] = $value
+    }
+}
+
+Import-Module Tuxlet.Maintenance
+$factory = @{
+    ModulePath = (Get-Module Tuxlet.Maintenance | Select-Object -First 1).Path
+    Command    = 'New-AzureAdapter'
+    Arguments  = @{
+        SubscriptionId   = $subscriptionId
+        TableEndpoint    = Get-AutomationVariable -Name 'StorageTableEndpoint'
+        OperatorClientId = $operatorClientId
+    }
+}
+
+$record = Invoke-MaintenanceRun -AdapterFactory $factory -Config $config
+
+if ($null -eq $record) {
+    Write-Output 'No run due: outside the maintenance window, already completed, or owned by another job.'
+    return
+}
+
+$summary = "Run $($record['runId']): $($record['status'])"
+if ($record['statusReason']) {
+    $summary += " ($($record['statusReason']))"
+}
+$counts = $record['counts']
+if ($counts -is [System.Collections.IDictionary]) {
+    $summary += '; ' + (@('considered', 'succeeded', 'rebootHeld', 'failed', 'unverified', 'skipped', 'notReached' | ForEach-Object { "$_=$($counts[$_])" }) -join ' ')
+}
+Write-Output $summary
+
+if ($record['status'] -in 'rejected', 'unavailable') {
+    throw "Maintenance run $($record['status']): $($record['statusReason'])"
+}

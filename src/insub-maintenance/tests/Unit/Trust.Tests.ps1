@@ -92,6 +92,18 @@ Describe 'Get-TrustedPlan' {
         @($urls | Where-Object { $_ -ne $script:refsUrl }).Count | Should -Be 2
     }
 
+    It 'refuses to fetch when the resolved revision is not an immutable commit SHA' {
+        $state = Initialize-TrustFixture
+        Mock -ModuleName Tuxlet.Maintenance Resolve-PlanRevision { @{ Result = 'ok'; Sha = 'main'; Reason = $null } }
+
+        $result = Invoke-TrustedPlan -State $state
+
+        $result.TrustResult | Should -Be 'untrusted'
+        $result.TrustReason | Should -Be 'revision mismatch'
+        $result.Plan | Should -BeNullOrEmpty
+        @(Get-HttpUrlList $state).Count | Should -Be 0
+    }
+
     It 'resolves an annotated tag through its peeled line' {
         $state = Initialize-TrustFixture -Annotated
         $result = Invoke-TrustedPlan -State $state

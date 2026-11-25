@@ -15,6 +15,7 @@
         'Invoke-MaintenanceRun'
         'Get-MaintenanceHealth'
         'Get-MaintenanceRunReport'
+        'New-AzureAdapter'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()

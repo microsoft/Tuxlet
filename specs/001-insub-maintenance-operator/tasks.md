@@ -253,7 +253,7 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
 
 ### Tests for User Story 1 ⚠️ (write first; they must fail)
 
-- [ ] T020 [P] [US1] Write `src/insub-maintenance/tests/Scenario/US1.LaptopOffRun.Tests.ps1`.
+- [X] T020 [P] [US1] Write `src/insub-maintenance/tests/Scenario/US1.LaptopOffRun.Tests.ps1`.
   Each case is a separate `It`:
   - Story 1 scenario 1: patched and verified.
   - Scenario 2: an install throws on one VM. That VM is `failed` / `install`, the others are
@@ -272,7 +272,7 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
     `kernelUpdatesWithheld` equals the number of pending kernel patches. Covered masks:
     `linux-image-*` and `linux-azure*` on Ubuntu, and `kernel*` on RPM.
   - FR-013: patches outside the plan's `updateClasses` stay pending.
-- [ ] T021 [P] [US1] Write `src/insub-maintenance/tests/Unit/AzureAdapter.Tests.ps1`. It uses
+- [X] T021 [P] [US1] Write `src/insub-maintenance/tests/Unit/AzureAdapter.Tests.ps1`. It uses
   Pester `Mock` on the `Az*` cmdlets and `Invoke-RestMethod` and `Invoke-WebRequest`, and
   asserts that:
   - `InstallPatches` passes `-Linux -RebootSetting NeverReboot`, the plan classes, every kernel
@@ -283,14 +283,14 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
 
 ### Implementation for User Story 1
 
-- [ ] T022 [P] [US1] Implement the kernel masks in
+- [X] T022 [P] [US1] Implement the kernel masks in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Patching/Get-KernelExcludeMask.ps1`:
   - `Get-KernelExcludeMask` returns the fixed list from research R4: `linux-image-*`,
     `linux-headers-*`, `linux-modules-*`, `linux-generic*`, `linux-azure*`, `linux-virtual*`,
     `linux-tools-*`, `linux-cloud-tools-*`, `linux-signed-*`, `kernel` and `kernel-*`.
   - `Test-IsKernelPackage -Name` returns true if the name matches any mask, case-insensitively.
   - The plan cannot change this list.
-- [ ] T023 [P] [US1] Implement the base eligibility rules in
+- [X] T023 [P] [US1] Implement the base eligibility rules in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Eligibility/Get-VmEligibility.ps1`.
   - It takes `-Vm -SubscriptionTags -Plan -Config` and returns `@{ Eligible; Reason }`.
   - US1 rules, in this order:
@@ -303,7 +303,7 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
        the VM's deployment.
     5. `ineligible:unsupportedOs` unless the publisher and offer are equal and
        `sku -like skuPattern` (case-insensitive).
-- [ ] T024 [P] [US1] Implement `Get-VmOutcome -Assessment -Plan -PowerState` in
+- [X] T024 [P] [US1] Implement `Get-VmOutcome -Assessment -Plan -PowerState` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Patching/Get-VmOutcome.ps1`. This is a pure
   classification, per research R3:
   - `succeeded` only if all of these hold: the assessment `Succeeded`, zero available patches
@@ -312,7 +312,7 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
   - `failed` / `verify` / "updates still pending" if in-scope patches remain.
   - `unverified` if the assessment failed.
   - It returns `@{ Outcome; Stage; Reason; KernelUpdatesWithheld; RebootPending }`.
-- [ ] T025 [US1] Implement `Invoke-VmMaintenance -Adapter -Vm -Plan -RunContext` in
+- [X] T025 [US1] Implement `Invoke-VmMaintenance -Adapter -Vm -Plan -RunContext` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Patching/Invoke-VmMaintenance.ps1`,
   following the data-model per-VM state machine up to `assessing`:
   1. Set the marker `install`.
@@ -328,7 +328,7 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
      `AssessPatches`.
 
   It returns a vm-result hashtable. Depends on T022 and T024.
-- [ ] T026 [US1] Implement
+- [X] T026 [US1] Implement
   `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1`
   (`-AdapterFactory -Config [-ThrottleLimit 1]`). `-AdapterFactory` is the plain hashtable
   `@{ ModulePath; Command; Arguments }` from research R10. The orchestrator builds its own
@@ -355,7 +355,7 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
   `planRevision`, `planDigest`, `trustResult` and `windowSource` / `windowSettingStatus`. Every
   vm-result carries the FR-015 fields: `ownerId` and `deploymentId` come from the tags,
   `action` is `none` for skipped VMs and `patch` otherwise. Depends on T012–T015, T023 and T025.
-- [ ] T027 [US1] Implement the real adapter in
+- [X] T027 [US1] Implement the real adapter in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Adapters/New-AzureAdapter.ps1`
   (`-SubscriptionId -TableEndpoint -OperatorClientId`), per research R2, R3, R6 and R7:
   - **`GetVms`**: `Search-AzGraph` over `Resources | where type =~
@@ -377,7 +377,7 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
   - **`TableQuery`**: an OData `$filter=PartitionKey eq '<pk>'` request that follows
     continuation headers.
   - The US4 methods (`RunSessionCheck`, `RestartVm`, `GetPowerState`) are added in T040.
-- [ ] T028 [US1] Implement the Automation entry point
+- [X] T028 [US1] Implement the Automation entry point
   `src/insub-maintenance/runbooks/Start-TuxletMaintenance.ps1`:
   1. `Connect-AzAccount -Identity -AccountId (Get-AutomationVariable OperatorClientId)`.
   2. Read the variables listed in contracts/admin-settings.md into `$Config`.
@@ -405,7 +405,7 @@ The mutation log has zero `InstallPatches`, `RestartVm` and `RunSessionCheck` ca
 
 ### Tests for User Story 2 ⚠️
 
-- [ ] T029 [P] [US2] Write `src/insub-maintenance/tests/Scenario/US2.PlanTrust.Tests.ps1`:
+- [X] T029 [P] [US2] Write `src/insub-maintenance/tests/Scenario/US2.PlanTrust.Tests.ps1`:
   - Story 2 scenario 1: a digest not in the index gives `rejected` / `untrusted`.
   - Scenario 2: a different repo, and a tag resolving to another SHA. Both are `rejected`.
   - Scenario 3: a 503 gives `unavailable`, distinct from untrusted.
@@ -424,7 +424,7 @@ The mutation log has zero `InstallPatches`, `RestartVm` and `RunSessionCheck` ca
 
 ### Implementation for User Story 2
 
-- [ ] T030 [US2] Extend `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1`
+- [X] T030 [US2] Extend `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1`
   with the trust-failure path:
   - Pick the run ID per the data-model.md rule ("Trust is evaluated first, on every tick").
   - Write the record with `Add-TerminalRunRecord -Kind trust`. `status` is `rejected` for
@@ -432,7 +432,7 @@ The mutation log has zero `InstallPatches`, `RestartVm` and `RunSessionCheck` ca
     `trustResult`, `trustReason`, `statusReason`, `startedAt` and `endedAt`.
   - Then return. `GetVms` is never called, no lock is taken, and the `run` row of any run in
     progress is not touched.
-- [ ] T031 [US2] In `src/insub-maintenance/Tuxlet.Maintenance/Private/Trust/Get-TrustedPlan.ps1`,
+- [X] T031 [US2] In `src/insub-maintenance/Tuxlet.Maintenance/Private/Trust/Get-TrustedPlan.ps1`,
   add a defensive check that the revision used for both fetches equals the SHA that
   `Resolve-PlanRevision` returned. Add a comment that cites FR-006 explaining why there is no
   cache.

@@ -9,9 +9,5 @@ foreach ($file in $publicFiles) {
     . $file.FullName
 }
 
-if ($publicFiles.Count -gt 0) {
-    Export-ModuleMember -Function ([string[]]$publicFiles.BaseName)
-}
-else {
-    Export-ModuleMember
-}
+# Adapter factories are the only private functions exported; see Private/Adapters.
+Export-ModuleMember -Function ([string[]]@($publicFiles.BaseName) + $script:AdapterFactoryCommands)

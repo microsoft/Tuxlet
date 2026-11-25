@@ -271,6 +271,66 @@ Describe 'Run lock' {
         $rival.TableGet('runs', 'lock', 'subscription').holderId | Should -Be 'job-rival'
     }
 
+    Context 'when a rival job for the same run ID wins the write race' {
+        BeforeAll {
+            # Returns an adapter whose first TableGet lets a rival job write the lock row before
+            # this job writes. Rival is @{ RunId; Insert = [bool]; HolderId; ExpiresAt }.
+            function New-RacingAdapter {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper; builds in-memory objects only.')]
+                param($State, [hashtable]$Rival)
+                $rivalAdapter = New-FakeAdapter -State $State
+                $adapter = New-FakeAdapter -State $State
+                $adapter | Add-Member -NotePropertyName RivalAdapter -NotePropertyValue $rivalAdapter
+                $adapter | Add-Member -NotePropertyName Rival -NotePropertyValue $Rival
+                $adapter | Add-Member -NotePropertyName Raced -NotePropertyValue $false
+                $adapter | Add-Member -Force -MemberType ScriptMethod -Name TableGet -Value {
+                    param([string]$table, [string]$pk, [string]$rk)
+                    $row = $this.RivalAdapter.TableGet($table, $pk, $rk)
+                    if (-not $this.Raced) {
+                        $this.Raced = $true
+                        $winner = @{
+                            PartitionKey = 'lock'; RowKey = 'subscription'
+                            runId = $this.Rival.RunId; holderId = $this.Rival.HolderId
+                            acquiredAt = '2026-11-28T03:00:00.0000000Z'; heartbeatAt = '2026-11-28T03:00:00.0000000Z'
+                            expiresAt = $this.Rival.ExpiresAt
+                        }
+                        if ($this.Rival.Insert) { $null = $this.RivalAdapter.TableInsert($table, $winner) }
+                        else { $null = $this.RivalAdapter.TableReplace($table, $winner, $row['ETag']) }
+                    }
+                    $row
+                }
+                $adapter
+            }
+        }
+
+        It 'returns ActiveElsewhere when the rival inserts a live lock first' {
+            $state = New-FakeState -Now $script:now
+            $adapter = New-RacingAdapter $state @{ RunId = $script:runId; Insert = $true; HolderId = 'job-rival'; ExpiresAt = '2026-11-28T03:20:00.0000000Z' }
+
+            Invoke-InModule Enter-RunLock @{ Adapter = $adapter; RunId = $script:runId; HolderId = 'job-1'; LeaseMinutes = 20 } | Should -Be 'ActiveElsewhere'
+            $adapter.RivalAdapter.TableGet('runs', 'lock', 'subscription').holderId | Should -Be 'job-rival'
+        }
+
+        It 'returns ActiveElsewhere when the rival takes over the expired lock first' {
+            $state = New-FakeState -Now $script:now
+            Write-LockRow $state $script:runId 'job-dead' $script:now.AddMinutes(-1)
+            $adapter = New-RacingAdapter $state @{ RunId = $script:runId; Insert = $false; HolderId = 'job-rival'; ExpiresAt = '2026-11-28T03:20:00.0000000Z' }
+
+            Invoke-InModule Enter-RunLock @{ Adapter = $adapter; RunId = $script:runId; HolderId = 'job-1'; LeaseMinutes = 20 } | Should -Be 'ActiveElsewhere'
+            $adapter.RivalAdapter.TableGet('runs', 'lock', 'subscription').holderId | Should -Be 'job-rival'
+        }
+
+        It 'retries the takeover once when the rival lease has already expired' {
+            $state = New-FakeState -Now $script:now
+            Write-LockRow $state $script:runId 'job-dead' $script:now.AddMinutes(-1)
+            $adapter = New-RacingAdapter $state @{ RunId = $script:runId; Insert = $false; HolderId = 'job-rival'; ExpiresAt = '2026-11-28T02:59:00.0000000Z' }
+
+            Invoke-InModule Enter-RunLock @{ Adapter = $adapter; RunId = $script:runId; HolderId = 'job-1'; LeaseMinutes = 20 } | Should -Be 'TakenOver'
+            $adapter.RivalAdapter.TableGet('runs', 'lock', 'subscription').holderId | Should -Be 'job-1'
+            @(Get-MutationList $state | Where-Object { $_.Method -eq 'TableReplace' -and $_.PartitionKey -eq 'lock' }).Count | Should -Be 3
+        }
+    }
+
     It 'renews for the holder and returns false after another holder takes over' {
         $state = New-FakeState -Now $script:now
         $adapter = New-FakeAdapter -State $state

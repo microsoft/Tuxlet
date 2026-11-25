@@ -20,7 +20,9 @@ function Assert-MaintenanceAdapter {
                                     @{ Status = 'Succeeded'|'Failed' }. A timeout throws
                                     System.TimeoutException; other failures throw other exceptions.
         AssessPatches(vm)           @{ Status = 'Succeeded'|'Failed'; AvailablePatches =
-                                    @(@{ Name; Classification }); RebootPending = [bool] }.
+                                    @(@{ Name; Classification }); RebootPending = [bool] }. Classification
+                                    is a string, or a string[] when the platform reports several; a
+                                    patch is in a class when any of them matches.
         RunSessionCheck(vm, scriptText)
                                     [string] raw standard output of the script. A timeout throws
                                     System.TimeoutException.

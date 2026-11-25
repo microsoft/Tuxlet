@@ -182,3 +182,95 @@ Notes on how well each step worked, written to inform the M1 pilot's adopt/adapt
     `PSUseSingularNouns`, which is suppressed with a justification.
 - Environment note: PSScriptAnalyzer was installed from the `azure-powershell` feed proxy
   because PSGallery isn't registered on this machine.
+
+### `/speckit-implement` — US1 + US2 (MVP)
+
+- Scope: T020–T031 plus the `Enter-RunLock` same-run race fix. All 12 tasks are marked `[X]`;
+  none was skipped.
+- Validation:
+  - `pwsh -NoProfile -File src\insub-maintenance\tests\Invoke-Tests.ps1`: 129 passed, 0 failed,
+    0 skipped (baseline 73).
+  - `Invoke-ScriptAnalyzer -Path src\insub-maintenance -Recurse -Settings
+    src\insub-maintenance\PSScriptAnalyzerSettings.psd1`: 0 findings.
+  - Nothing touched Azure. The real adapter (T027) and the runbook (T028) are tested only
+    offline, with stubbed Az cmdlets and mocked web calls.
+- Deviations:
+  1. **Run-lock race reclassification.** On an insert `Conflict` or a replace
+     `PreconditionFailed`, `Enter-RunLock` re-reads the row:
+     - same run ID with a different live holder → `ActiveElsewhere`;
+     - same run ID with an expired lease → one takeover retry;
+     - a different run ID → `HeldByOther`.
+     This stops a same-run loser from writing a "previous run active" skip into its own run.
+     Covered by 3 unit tests.
+  2. **Shared scenario fixture.** `tests/Fakes/ScenarioFixture.psm1` holds the plan, VM and
+     state builders shared by the US1 and US2 scenario tests, instead of copying them per file.
+  3. **Install error with pending patches.** If an install errors and in-scope patches are
+     still pending afterwards, the VM is recorded `failed` with stage `install`.
+  4. **`rebootRequired` is never recorded.** It is an intermediate outcome until the reboot
+     policy (T040).
+  5. **Empty plan and `considered`.** `considered` counts the per-VM skip rows (FR-015). A
+     separate zero-VM case checks `considered = 0`.
+  6. **Power state in US1.** US1 uses the `GetVms` power-state snapshot. Live re-reads come
+     with US4.
+  7. **`TakenOver` behaves like `Acquired`** until resume (T048).
+  8. **`HeldByOther` returns `$null`** without a record until T048 defines the skip.
+  9. **Best-effort lock release.** If `New-RunRecord` fails after the lock is taken, the lock
+     is released on a best-effort basis.
+  10. **US4 adapter methods are stubs.** `RunSessionCheck`, `RestartVm` and `GetPowerState`
+      on the real adapter throw `NotImplementedException` until T040. Their unused parameters
+      are suppressed by name, with a justification.
+  11. **Runbook subscription.** The runbook takes `SubscriptionId` from the Az context after
+      the managed-identity sign-in, because no Automation variable is specified for it.
+  12. **`ThrottleLimit` isn't passed yet.** The runbook omits it until T049.
+  13. **Trust-record window fields.** On a trust failure, the run ID is the admin-tag
+      occurrence when the tag parses. Otherwise it is UTC midnight (`…T0000Z`).
+     - If the tag parses but there is no occurrence, nothing is written.
+     - The `trust` row is insert-only.
+  14. **Table flattening.** Nested dictionaries and arrays are stored as `<name>__json`. Null
+      values are listed in `__nulls`. Both are restored on read by pure, unit-tested
+      functions. DateTime values use `ConvertTo-RecordTime`, and reads keep date strings as
+      strings.
+  15. **`Invoke-WebRequest` instead of `Invoke-RestMethod`** for Table REST calls. It uses
+      `-SkipHttpErrorCheck` because Pester mocks can't populate `-StatusCodeVariable` or
+      `-ResponseHeadersVariable`, and the adapter needs status codes and ETag/continuation
+      headers.
+  16. **Classification may be a `string[]`.** Azure reports several classifications per
+      patch. `Get-VmOutcome` treats a patch as in scope when any of them is in the plan, and
+      the `Assert-MaintenanceAdapter` doc comment says so.
+  17. **The adapter uses the `-ResourceId` parameter set** of `Invoke-AzVMInstallPatch` and
+      `Invoke-AzVMPatchAssessment`.
+  18. **Assessment `CompletedWithWarnings` maps to `Failed`.** Only `Succeeded` counts.
+  19. **`TableQuery` entities carry no ETag** (`odata=nometadata`). Callers that need an ETag
+      use `TableGet`.
+  20. **Az stubs in the tests.** Adapter tests define global stub functions with the real
+      parameter names and remove them afterwards. One test checks the names against the
+      installed Az.Compute, and is skipped only if Az isn't installed.
+  21. **Kernel-mask array fix.** `Get-KernelExcludeMask` returns a plain array. The `, @()`
+      form nested the masks, so kernel packages weren't excluded.
+  22. **T031 check is defensive.** The 40-hex SHA and raw-URL prefix check can only fail if the
+      resolver misbehaves, so its unit test mocks `Resolve-PlanRevision`.
+  23. **Export list lives in `Private/Adapters`.** `$script:AdapterFactoryCommands` is defined
+      next to `New-AzureAdapter`, and the psm1 exports it. This keeps `New-Az*` names out of
+      the psm1, so `AdapterBoundary.Tests.ps1` stays strict.
+- Gaps for a human:
+  - **Tag read path.** `GetSubscriptionTags` uses `Get-AzTag` (Az.Resources plus tag read
+    permission). R11 implies Resource Graph. Confirm the module and the RBAC.
+  - **Empty-plan `considered`.** Decide whether `considered` should be 0 or count the FR-015
+    skip rows.
+  - **Install-error classification.** It is ambiguous whether an install error with patches
+    still pending is `failed/install` or `failed/assessment`.
+  - **Reboot-pending outcome.** `Get-VmOutcome` has no defined result for a pending reboot
+    before T040.
+  - **Subscription source.** An identity with access to several subscriptions makes the
+    context's subscription ambiguous. Consider an Automation variable.
+  - **`windowSettingStatus` for an untrusted plan.** It isn't specified when the admin tag is
+    valid but the plan is untrusted.
+  - **404 vs 401 trust classification.** This is still open from the previous batch.
+  - **`date-time` format.** It is still not enforced by `Test-Json`.
+  - **`MaximumDuration` minimum.** Azure may reject install durations below a service
+    minimum. Confirm against the live API.
+  - **Patch classifications.** Multi-classification patches don't match the contract's
+    singular `Classification`. Update the contract.
+  - **Hourly runbook failures.** While the plan is untrusted, the runbook throws every hour,
+    even outside the window. Decide whether that's the intended alerting.
+  - **Progress-marker rows** stay in the run partition. Decide whether to keep or clean them.
