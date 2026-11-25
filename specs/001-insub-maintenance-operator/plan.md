@@ -49,14 +49,17 @@ assumption.*
 - Az.Accounts, Az.Compute and Az.ResourceGraph (Az PowerShell, PSGallery).
 - Table storage is accessed through its REST API with an Entra ID token, so there is no AzTable
   module and no shared key (R7).
-- GitHub public REST API and raw content endpoints for loading plans.
+- Public git smart-HTTP (`info/refs`) to resolve the plan tag, and raw content endpoints for
+  loading plans. The rate-limited GitHub REST API is not used (R6).
 
 **Storage**: An Azure Storage account in the hosting subscription with these tables:
 
-- `runs`: run records, including the lock and health rows.
-- `vmresults`: per-VM audit entries.
+- `runs`: run records (`run`, `trust`, `missed`, `skipped`), the lock, the health row and
+  progress markers.
+- `vmresults`: per-VM audit entries only, append-only for the operator.
 
-Shared-key access is disabled; Entra ID RBAC only.
+Shared-key access is disabled; Entra ID RBAC only, through a table-scoped custom data role with
+no delete (R7).
 
 **Testing**: Pester 5 for unit, contract and scenario tests against a fake adapter.
 PSScriptAnalyzer for lint. `Test-Json` for JSON Schema validation. `bicep build` and `bicep lint`
@@ -102,9 +105,9 @@ CLARIFICATION items.
 | II. Subscription boundary, least privilege | Pass | Pass | Compute, state and audit stay in the hosting subscription. A dedicated UAMI uses a custom role listing exact actions ([operator-role.md](contracts/operator-role.md)). Same role model for platform and customer subscriptions. |
 | III. CLI and shared core are the product | **Violation** | **Violation (justified)** | The operator logic is a server-side PowerShell module, not the shared core. See Complexity Tracking. Records use versioned JSON schemas so the core and CLI can read them later. |
 | IV. Honest state, safe failure | Pass | Pass | Results come from on-VM assessment. `unverified`, `notReached` and `rebootHeld` are first-class outcomes. Missed runs can be derived from `nextDueBy` without the service running (R12). |
-| V. Durable, idempotent operations | Pass | Pass | The run ID is derived from the window occurrence. Records are insert-only with deterministic keys. Concurrent runs are blocked by a lock that uses ETag concurrency. A restarted job resumes and skips VMs that already have a final result. |
+| V. Durable, idempotent operations | Pass | Pass | The run ID is derived from the window occurrence. Audit records are insert-only with deterministic keys. A leased lock with a per-job holder ID and ETag concurrency keeps a later tick in the same window out while the first job is alive (`ActiveElsewhere`) and lets it take over only after the lease expires (R8). A taken-over run keeps its recorded plan revision and skips VMs that already have a final result; a completed run is a no-op. |
 | VI. Trusted runtime configuration | Pass (gap) | Pass (gap) | Tag plus digest index, verified on every run, with no fallback. The same-repository trust gap (CR-15) was accepted at clarify. |
-| VII. Attributable, auditable | Pass | Pass | One audit entry per VM considered and per rejected, missed or skipped run. Infrastructure resources are tagged. The operator creates no resources on VMs. |
+| VII. Attributable, auditable | Pass | Pass | One audit entry per VM considered and per rejected, missed or skipped run. Every infrastructure resource carries `tuxlet-owner`, `tuxlet-deployment` and `tuxlet-component` tags (R16). The operator cannot delete or update its own audit rows. The operator creates no resources on VMs. |
 | VIII. Azure-native first | Pass | Pass | Update Manager APIs do the patching. Custom orchestration is justified in R2. The operating record (FR-022) is drafted in R18. |
 | IX. Evidence over assertion | Pass (unit) / **Gap (live)** | Same | Pester covers every acceptance scenario against fakes. Live runs are out of the experiment's scope. See Complexity Tracking. |
 | Workflow: decision before critical-path build | **Waived (experiment)** | Same | The experiment assumptions stand in for the M1 §7 decision. See [speedrun-notes.md](speedrun-notes.md). |

@@ -94,7 +94,17 @@ This is the operator's derived view of a VM, taken from Resource Graph:
 ### Maintenance run
 
 [run-record.schema.json](contracts/run-record.schema.json). Table `runs`, with PartitionKey =
-`runId` and RowKey = `run`.
+`runId`. RowKey is the record kind:
+
+| RowKey | Status values | Written | Mutable? |
+|---|---|---|---|
+| `run` | `inProgress` → `completed` | Inserted by the lock holder, then completed with `If-Match` replace | Holder only, until `completed` |
+| `trust` | `rejected` or `unavailable` | Insert-only, at most one per run ID | No |
+| `missed` | `missed` | Insert-only | No |
+| `skipped` | `skipped` (previous run active) | Insert-only | No |
+
+Separate row keys mean a rejected tick and a later successful run in the same window both keep
+their own audit entries, and neither overwrites the other (FR-015).
 
 - `runId` = `{subscriptionId}:{windowStartUtc:yyyyMMddTHHmmZ}`.
 - Fields:
@@ -104,21 +114,23 @@ This is the operator's derived view of a VM, taken from Resource Graph:
   - `trustResult`: `trusted`, `untrusted`, `invalid` or `unavailable`, plus `trustReason`;
   - `windowSource` (`admin` or `default`) and `windowSettingStatus`;
   - `status`;
-  - `counts` for each VM outcome;
+  - `counts` for each VM outcome, computed from the run's `vmresults` partition;
   - `schemaVersion`.
 
 **Run status transitions**
 
 ```text
 (tick) ──not in window / not due──▶ (no record)
-(tick) ──lock held by other run──▶ skipped        [terminal]
-(tick) ──acquire lock──▶ started
-started ──trust fails──▶ rejected | unavailable   [terminal, zero VM changes]
-started ──trusted──▶ inProgress
-inProgress ──all VMs have results──▶ completed    [terminal]
-inProgress ──job unloaded / crashed──▶ inProgress (same runId resumes on next tick in window)
-inProgress ──window ends, resumed after──▶ completed (unstarted VMs = notReached)
-(gap detected at start: lastSuccess + maxInterval < windowStart) ──▶ one `missed` record   [terminal]
+(tick) ──`run` record already completed──▶ (no-op)
+(tick) ──lock: HeldByOther (different run ID)──▶ skipped        [terminal, RK=skipped]
+(tick) ──lock: ActiveElsewhere (same run ID, live holder)──▶ (exit, no record)
+(tick) ──lock: Acquired──▶ inProgress (insert RK=run)
+(tick) ──lock: TakenOver (same run ID, expired lease)──▶ inProgress (resume, plan revision from RK=run)
+inProgress ──all VMs have results──▶ completed (If-Match replace)  [terminal]
+inProgress ──job unloaded / crashed──▶ inProgress (lease expires; next tick takes over)
+inProgress ──window ends──▶ completed (unstarted VMs = notReached)
+(gap detected at start: lastSuccess + maxInterval < windowStart) ──▶ one `missed` record   [terminal, RK=missed]
+(trust fails, any tick) ──▶ rejected | unavailable  [terminal, RK=trust, zero VM changes]
 ```
 
 `rejected` is used for both `untrusted` and `invalid` trust results. The trust result itself
@@ -132,8 +144,9 @@ service cannot know whether a run is due until it trusts the plan. When trust fa
      maximum-interval check, because the plan is not trusted.
    - Otherwise use the UTC day: `{subscriptionId}:{yyyyMMdd}T0000Z`.
    - If neither gives a run ID, no run record is written.
-2. Write the `rejected` or `unavailable` run record insert-only, so there is at most one per
-   window occurrence or day.
+2. Write the `rejected` or `unavailable` record insert-only with RowKey `trust`, so there is at
+   most one per window occurrence or day. It never touches the `run` record or the lock, so a
+   run already in progress in another job is unaffected.
 3. Update the health row on every tick.
 
 ### VM maintenance result (audit entry)
@@ -156,18 +169,20 @@ The fields are the ones FR-015 requires:
 
 **Outcome values**: `succeeded`, `rebootHeld`, `failed`, `unverified`, `skipped`, `notReached`.
 
-**Skip reasons**:
+**Skip reasons**. FR-007 has four top-level reasons, and sub-reasons follow a colon:
 
 - `notRunning`;
 - `disabled`;
-- `settingInvalid`;
+- `disabled:settingInvalid` (FR-009: an invalid setting is treated as disabled and reported);
 - `unowned`;
 - `ineligible:notTargeted`;
 - `ineligible:unsupportedOs`;
 - `ineligible:setupIncomplete`;
 - `ineligible:platformAutoPatching`.
 
-**Per-VM state machine** (marker rows: RowKey `<hash>:progress`, insert or replace):
+**Per-VM state machine**. Progress markers are in table `runs`, with PartitionKey = `runId` and
+RowKey = `progress:<hash>`, insert or replace. They are kept out of `vmresults`, so that table
+holds only audit entries.
 
 ```text
 candidate ──eligibility fails──▶ skipped(reason)                            [final]
@@ -188,7 +203,8 @@ rebooting ──re-assess fails──▶ unverified(rebootStatus=rebooted)      
 (VM stopped/deleted mid-flow) ──▶ failed(stage=<current>, reason=observed state) or skipped(notRunning) [final]
 ```
 
-**Resume rules (R9)**:
+**Resume rules (R9)**. These apply only after `TakenOver`. The run uses the plan revision
+recorded in its `run` record, re-verified against that revision's digest index:
 
 - If a final row exists, do nothing.
 - If the marker is `install` or `assess`, re-enter at `assessing`. Do not install blindly; if
@@ -219,8 +235,22 @@ Readers derive `missed` as `now > nextDueBy`.
 
 ### Lock row
 
-Table `runs`, with PartitionKey = `lock` and RowKey = `subscription`. Fields: `runId`,
-`acquiredAt`, `expiresAt`. It is replaced only with `If-Match` (research R8).
+Table `runs`, with PartitionKey = `lock` and RowKey = `subscription`. Fields:
+
+- `runId`;
+- `holderId` (a per-job GUID);
+- `acquiredAt`;
+- `heartbeatAt`;
+- `expiresAt` = the last heartbeat + `perVmTimeoutMinutes` + 15 minutes.
+
+It is replaced only with `If-Match` (research R8).
+
+### Internal rows
+
+The lock row and progress markers are operator working state, not contracts. They have no
+JSON Schema, `Test-ContractRecord` does not validate them, and readers and reports ignore them.
+Contract rows (`run`, `trust`, `missed`, `skipped`, `health` and every `vmresults` row) are
+always validated before they are written.
 
 ## Relationships
 

@@ -14,7 +14,7 @@
     "lastRunEndedAt": { "type": ["string", "null"], "format": "date-time" },
     "lastSuccessfulRunEndedAt": { "type": ["string", "null"], "format": "date-time" },
     "planTrustStatus": { "enum": ["trusted", "untrusted", "invalid", "unavailable", "notEvaluated"] },
-    "planRevision": { "type": ["string", "null"] },
+    "planRevision": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" },
     "windowSettingStatus": { "enum": ["valid", "invalid", "absent", null] },
     "nextDueBy": { "type": ["string", "null"], "format": "date-time", "description": "lastSuccessfulRunEndedAt + plan maxIntervalDays. Null until the first successful run; readers treat null with no successful run as 'never run'." }
   }

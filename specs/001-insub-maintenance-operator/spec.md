@@ -376,10 +376,6 @@ unauthorised identity cannot read them.
 - **FR-021**: After an interruption (service restart, lost response or platform outage), the next
   run MUST determine each VM's state again from the VM, without re-applying steps that are unsafe
   to repeat. Missed runs MUST NOT be replayed as a backlog.
-- **FR-023**: A run MUST support up to 50 VMs per subscription and MUST NOT start new VM
-  maintenance after its effective maintenance window ends. Each VM the run did not reach MUST get
-  a "not reached" result with a reason, and the next run MUST consider it again. A VM MUST NOT be
-  left without a result.
 - **FR-022**: The service MUST have an operating record approved before its deployment is accepted
   for M1 exit. The record documents:
   - owner;
@@ -388,6 +384,10 @@ unauthorised identity cannot read them.
   - health signal;
   - failure modes;
   - recovery objective.
+- **FR-023**: A run MUST support up to 50 VMs per subscription and MUST NOT start new VM
+  maintenance after its effective maintenance window ends. Each VM the run did not reach MUST get
+  a "not reached" result with a reason, and the next run MUST consider it again. A VM MUST NOT be
+  left without a result.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -416,8 +416,9 @@ unauthorised identity cannot read them.
   - the plan revision and trust result;
   - its status (completed, rejected, unavailable, missed or skipped);
   - its VM results.
-- **VM maintenance result**: one VM's outcome in one run (succeeded, failed, skipped or not
-  reached), with its reason, the update count, the reboot status and how the outcome was checked.
+- **VM maintenance result**: one VM's outcome in one run, which is one of the FR-014 results
+  (succeeded, patched with reboot held, failed, unverified, skipped or not reached). It records
+  the reason, the update count, the reboot status and how the outcome was checked.
 - **Audit entry**: the append-only record of a run or VM-level action, stored in the hosting
   subscription with the fields in FR-015.
 - **Active session signal**: whether an interactive SSH session is open on the VM. Its value is
@@ -439,8 +440,6 @@ unauthorised identity cannot read them.
   of the rejected run.
 - **SC-004**: Zero reboots happen on a VM while an interactive SSH session is open on it. Every
   held reboot completes, and is verified, at the first later run where no session is open.
-- **SC-009**: Zero kernel packages change on any maintained VM across both live runs. Every
-  withheld kernel update is counted in the VM's result.
 - **SC-005**: Every VM considered and every rejected, missed or skipped run has exactly one audit
   entry with all FR-015 fields (100%). Unauthorised identities are denied in every access test.
 - **SC-006**: Injected service restarts and lost responses during a run cause zero duplicate
@@ -454,6 +453,8 @@ unauthorised identity cannot read them.
   A missed run is visible within one maximum interval as set by the plan.
 - **SC-008**: The operating record in FR-022 is complete and approved by the named owner before
   the M1 gate.
+- **SC-009**: Zero kernel packages change on any maintained VM across both live runs. Every
+  withheld kernel update is counted in the VM's result.
 - **SC-010**: In a test with 50 eligible VMs and a window too short to reach all of them, the run
   ends within the window, every VM has exactly one result, and every "not reached" VM is
   maintained or given a result by the next run.

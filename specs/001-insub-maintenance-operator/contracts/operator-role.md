@@ -39,10 +39,39 @@ Notes:
   read-only. This is a recorded residual risk for the threat model refresh.
 - Resource Graph queries need only the read actions above.
 
-## Data-plane role
+## Data-plane role: `Tuxlet Maintenance Records Writer`
 
-`Storage Table Data Contributor` on the operator's own storage account only. This lets it
-insert, read and replace (for the lock and health rows).
+A custom role assigned to the UAMI **per table** on the operator's own storage account. It
+never includes `delete`.
+
+`vmresults` (audit entries, insert-only):
+
+```json
+{
+  "dataActions": [
+    "Microsoft.Storage/storageAccounts/tableServices/tables/entities/read",
+    "Microsoft.Storage/storageAccounts/tableServices/tables/entities/add/action"
+  ]
+}
+```
+
+`runs` (run records, lock, health and progress markers):
+
+```json
+{
+  "dataActions": [
+    "Microsoft.Storage/storageAccounts/tableServices/tables/entities/read",
+    "Microsoft.Storage/storageAccounts/tableServices/tables/entities/add/action",
+    "Microsoft.Storage/storageAccounts/tableServices/tables/entities/update/action"
+  ]
+}
+```
+
+These are two role definitions or one definition with two assignments, at the implementer's
+choice. The effective permissions must match the two blocks above.
+
+Residual risk: the operator can update, but not delete, run-level records in `runs`. Table-scope
+enforcement of insert-only behavior is *unverified* until the live run.
 
 ## Reader roles (not the operator)
 

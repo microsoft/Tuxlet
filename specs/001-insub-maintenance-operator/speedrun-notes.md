@@ -90,3 +90,25 @@ Notes on how well each step worked, written to inform the M1 pilot's adopt/adapt
     phases (durability, infrastructure) don't have story labels.
   - Hot-spot files: the orchestrator is touched by 6 tasks. The "[P]" promise is weaker than it
     looks.
+
+### `/speckit-analyze` (2026-11-25)
+
+- 14 findings: 2 CRITICAL, 4 HIGH, 5 MEDIUM, 3 LOW. All were remediated on request.
+- **The headline:** analyze found a double-reboot race (C1). Every hourly tick in a window
+  computes the same run ID, so the old lock "resumed" while the first job was still alive. That
+  meant two jobs on one VM and a possible second reboot. Three self-reviews during plan and
+  tasks missed it. The fix is a leased lock with a per-job holder ID (research R8) plus a real
+  concurrency test (T046).
+- Other material fixes:
+  - infrastructure owner tag (constitution VII);
+  - a no-delete, table-scoped data role, so the operator cannot rewrite its own audit trail;
+  - git smart-HTTP instead of the 60-request-per-hour GitHub REST API;
+  - plain-data adapter factory for `ForEach-Object -Parallel`;
+  - separate RowKeys for `run`, `trust`, `missed` and `skipped` records.
+- New unverified claims, to check before any live run:
+  - git smart-HTTP and raw content limits from shared Automation egress IPs;
+  - table-scope `add/action` alone permits Insert Entity.
+- Process observation: analyze is "read-only", but its value came entirely from the
+  remediation pass, which touched 9 files. Budget for that; it was the longest stage so far.
+- Severity was useful. Constitution-mapped CRITICALs were concrete and actionable, not
+  boilerplate.

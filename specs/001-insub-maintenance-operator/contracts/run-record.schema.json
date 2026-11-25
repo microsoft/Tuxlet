@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/microsoft/Tuxlet/specs/001-insub-maintenance-operator/contracts/run-record.schema.json",
   "title": "Tuxlet maintenance run record",
-  "description": "One record per maintenance run (table 'runs', PartitionKey=runId, RowKey='run'). Also the audit entry for rejected, unavailable, missed and skipped runs (FR-015).",
+  "description": "Run-level records (table 'runs', PartitionKey=runId). RowKey is the record kind: 'run' (inProgress then completed), 'trust' (rejected or unavailable), 'missed' or 'skipped'. The 'trust', 'missed' and 'skipped' rows are insert-only and are the audit entries for rejected, unavailable, missed and skipped runs (FR-015).",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "runId", "startedAt", "actingIdentity", "status", "trustResult"],

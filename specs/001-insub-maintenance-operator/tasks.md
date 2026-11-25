@@ -98,15 +98,21 @@ lock and core plan trust. Every story needs these.
     - `TableReplace` returns `'Replaced'|'PreconditionFailed'`.
     - `TableGet` returns the entity with `ETag`, or `$null`.
 - [ ] T008 Implement the fake adapter in
-  `src/insub-maintenance/tests/Fakes/New-FakeAdapter.ps1`.
-  - **State**:
+  `src/insub-maintenance/tests/Fakes/FakeAdapter.psm1`, with two functions: `New-FakeState`
+  and `New-FakeAdapter -State`.
+  - **State**: one .NET object built only from `ConcurrentDictionary` and `ConcurrentQueue`, so
+    it can be shared by reference across `ForEach-Object -Parallel` runspaces (research R10). It
+    holds:
     - a settable clock;
     - subscription tags;
     - VMs, each with `Id`, `Name`, `ResourceGroup`, `PowerState`, `Tags`, `ImageReference`,
       `PatchMode`, `PendingPatches` (`Name`, `Classification`, `RequiresReboot`),
       `RebootPending`, `SshSessions` and `BootCount`;
-    - HTTP routes, a map from URL to `@{ Status; Bytes }`;
-    - tables in a `ConcurrentDictionary`, with an ETag per entity.
+    - HTTP routes, a map from URL to `@{ Status; Bytes }`. Helpers build the git smart-HTTP
+      `info/refs` pkt-line body for lightweight and annotated (peeled) tags;
+    - tables, with an ETag per entity.
+  - **`New-FakeAdapter -State`** builds the script-method adapter over that state. It is called
+    once per runspace, so script methods never cross runspaces.
   - **Semantics**:
     - `InstallPatches` removes the pending patches in the given classes whose name does not
       match any exclude mask (`-like`). It sets `RebootPending` if any removed patch has
@@ -140,35 +146,48 @@ lock and core plan trust. Every story needs these.
     `{subscriptionId}:{windowStartUtc:yyyyMMddTHHmmZ}`.
   - `Get-VmRowKey -VmId` returns "the hex SHA-256 of the lowercased VM resource ID".
 - [ ] T012 Implement the record store in
-  `src/insub-maintenance/Tuxlet.Maintenance/Private/Records/`:
+  `src/insub-maintenance/Tuxlet.Maintenance/Private/Records/`, per data-model "Maintenance run":
   - `Add-VmResult` inserts into `vmresults` (PK = runId, RK = Get-VmRowKey). `Conflict`
     counts as idempotent success and returns `'Exists'`.
   - `Get-VmResult`.
-  - `Set-RunRecord` upserts into `runs` (PK = runId, RK = `run`).
-  - `Add-TerminalRunRecord` is insert-only and is used for rejected, unavailable, missed and
-    skipped runs.
-  - `Set-ProgressMarker` and `Get-ProgressMarker` (RK = `<hash>:progress`, with fields `Stage`
-    and `RebootIssuedAt`).
+  - `New-RunRecord` inserts the `runs` row (PK = runId, RK = `run`, status `inProgress`).
+    `Conflict` returns the existing row.
+  - `Complete-RunRecord` replaces that row with `If-Match`, setting `completed`, `endedAt` and
+    `counts`. `counts` are computed by `Get-RunCounts` from a `TableQuery` over the run's
+    `vmresults` partition.
+  - `Add-TerminalRunRecord -Kind trust|missed|skipped` is insert-only. RK equals the kind.
+  - `Set-ProgressMarker` and `Get-ProgressMarker` use table `runs`, PK = runId,
+    RK = `progress:<hash>`, with fields `Stage` and `RebootIssuedAt`.
 
-  Every write calls `Test-ContractRecord` first. Depends on T009 and T011.
-- [ ] T013 Implement `Enter-RunLock -Adapter -RunId -ExpiresAt` in
+  Every contract write (`run`, `trust`, `missed`, `skipped`, `health` and `vmresults`) calls
+  `Test-ContractRecord` first. Lock and progress rows are internal and are not validated
+  (data-model "Internal rows"). Depends on T009 and T011.
+- [ ] T013 Implement the lock in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Records/Enter-RunLock.ps1`, per research R8.
-  - The lock row is `runs`, PK = `lock`, RK = `subscription`.
-  - It returns `'Acquired'` (a new lock, or a replaced expired lock), `'Resumed'` (the same
-    runId) or `'HeldByOther'` (a different runId with `expiresAt > now`, or
-    `PreconditionFailed` on replace).
+  - The lock row is in `runs`, with PK = `lock` and RK = `subscription`. Its fields are
+    `runId`, `holderId`, `acquiredAt`, `heartbeatAt` and `expiresAt`.
+  - `Enter-RunLock -Adapter -RunId -HolderId -LeaseMinutes` returns one of:
+    - `'Acquired'`: no lock, or an expired lock with a different run ID;
+    - `'TakenOver'`: an expired lock with the same run ID;
+    - `'ActiveElsewhere'`: an unexpired lock with the same run ID and a different holder;
+    - `'HeldByOther'`: an unexpired lock with a different run ID, or `PreconditionFailed` on
+      replace.
+  - `Update-RunLock -HolderId` renews the lease with `If-Match`. It returns `$false` if the
+    ETag or the holder changed.
+  - `Exit-RunLock` sets `expiresAt` to now.
 - [ ] T014 Implement `Resolve-PlanRevision -Adapter -Repo -Tag` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Trust/Resolve-PlanRevision.ps1`.
-  - It calls `GET https://api.github.com/repos/{repo}/git/ref/tags/{tag}`. If
-    `object.type == 'tag'`, it follows `GET /repos/{repo}/git/tags/{sha}`.
+  - It calls `GET https://github.com/{repo}.git/info/refs?service=git-upload-pak` and parses
+    the pkt-line ref advertisement. For an annotated tag, it uses the peeled line
+    `refs/tags/{tag}^{}`; otherwise `refs/tags/{tag}`. No REST API is used (research R6).
   - It returns `@{ Result = 'ok'; Sha }`, or a failure classified per research R6:
-    - 404 is `untrusted` / `tag not found`.
-    - Transport errors, 5xx, and 403 or 429 with `x-ratelimit-remaining: 0` are
-      `unavailable`.
-- [ ] T015 Implement `Get-TrustedPlan -Adapter -Pin` in
+    - a tag missing from the advertisement, or a 404, is `untrusted` / `tag not found`;
+    - transport errors, 5xx, 429, and 403 with rate-limit headers are `unavailable`.
+- [ ] T015 Implement `Get-TrustedPlan -Adapter -Pin [-Revision <sha>]` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Trust/Get-TrustedPlan.ps1`, per research R6.
   It returns `@{ TrustResult; TrustReason; Revision; Digest; Plan }`. It caches nothing and
-  never falls back (FR-006). The steps:
+  never falls back (FR-006). When `-Revision` is given, which happens on resume (research R9),
+  step 2 is skipped and every other check still runs at that SHA. The steps:
   1. If any of `PlanRepo`, `PlanTag`, `PlanPath` or `DigestIndexPath` is missing, return
      `untrusted` / `no pin`.
   2. Resolve the revision (T014).
@@ -192,8 +211,9 @@ lock and core plan trust. Every story needs these.
   `Get-TrustedPlan` outcome, using fake HTTP routes:
   - trusted;
   - no pin;
-  - tag 404;
-  - annotated tag followed;
+  - tag missing from the ref advertisement;
+  - annotated tag resolved through its peeled line;
+  - `-Revision` given, with no ref request made;
   - digest mismatch;
   - path missing from the index;
   - index schema invalid;
@@ -205,8 +225,12 @@ lock and core plan trust. Every story needs these.
 - [ ] T018 [P] Write `src/insub-maintenance/tests/Unit/Records.Tests.ps1`. It covers:
   - insert then re-insert returning `Exists`;
   - an invalid record rejected before any `TableInsert`;
-  - each `Enter-RunLock` result: Acquired, Resumed, HeldByOther, expired then Acquired, and a
-    replace race returning HeldByOther.
+  - lock and progress rows written without schema validation;
+  - `Complete-RunRecord` with a stale ETag failing, and counts computed from `vmresults`;
+  - trust, missed and skipped rows never overwriting the `run` row;
+  - each `Enter-RunLock` result: Acquired, TakenOver, ActiveElsewhere, HeldByOther, and a
+    replace race returning HeldByOther;
+  - `Update-RunLock` returning `$false` after another holder takes over.
 - [ ] T019 [P] Write `src/insub-maintenance/tests/Contract/Contracts.Tests.ps1`, per quickstart
   A1. It checks that:
   - the samples validate;
@@ -241,8 +265,8 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
   - Edge "Lost result": install applies then throws, and the outcome comes from re-assessment.
   - Edge "Empty plan": `targets.deploymentIds` matches nothing, the run completes with
     `considered=0`, and the run record is still written.
-  - Edge "Telemetry outage": `TableUpsert` throws at the start, the run aborts, and there are
-    zero `InstallPatches` calls.
+  - Edge "Telemetry outage": the `TableInsert` of the `run` record throws, the run aborts, and
+    there are zero `InstallPatches` calls.
   - Outside the window: no run record and no mutations.
   - FR-012 / SC-009: kernel packages are never removed from pending (masks applied), and
     `kernelUpdatesWithheld` equals the number of pending kernel patches. Covered masks:
@@ -306,18 +330,26 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
   It returns a vm-result hashtable. Depends on T022 and T024.
 - [ ] T026 [US1] Implement
   `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1`
-  (`-Adapter -Config [-ThrottleLimit 1]`). The steps:
-  1. Assert the adapter and capture `Now()`.
+  (`-AdapterFactory -Config [-ThrottleLimit 1]`). `-AdapterFactory` is the plain hashtable
+  `@{ ModulePath; Command; Arguments }` from research R10. The orchestrator builds its own
+  adapter from it. The steps:
+  1. Build the adapter, assert it, capture `Now()`, and generate `HolderId` (a GUID).
   2. `Get-TrustedPlan`. On failure, return early; US2 adds the record.
   3. `Get-EffectiveWindow` and `Get-WindowOccurrence`. If there is no occurrence, return
      `$null` without writing anything.
-  4. `Get-RunId`, then `Enter-RunLock` with expiry at window end + 30 minutes.
-  5. `Set-RunRecord` with `inProgress`. This is the storage write test; if it throws, abort
+  4. `Get-RunId`. If the `run` row exists with status `completed`, return it without writing
+     anything.
+  5. `Enter-RunLock` with `LeaseMinutes = perVmTimeoutMinutes + 15`. On `ActiveElsewhere`,
+     return `$null` with no record. US2 and durability handle `HeldByOther` and `TakenOver`.
+  6. `New-RunRecord` (`inProgress`). This is the storage write test; if it throws, abort
      before any VM work.
-  6. `GetVms`, then `Get-VmEligibility` for each VM. Skipped VMs get `Add-VmResult` with
+  7. `GetVms`, then `Get-VmEligibility` for each VM. Skipped VMs get `Add-VmResult` with
      outcome `skipped`.
-  7. Run `Invoke-VmMaintenance` sequentially on eligible VMs, then `Add-VmResult`.
-  8. `Set-RunRecord` with `completed`, `endedAt` and `counts`.
+  8. Run `Invoke-VmMaintenance` sequentially on eligible VMs, then `Add-VmResult`. Call
+     `Update-RunLock` before and after each VM. If it returns `$false`, stop starting VMs and
+     exit without completing the run.
+  9. `Complete-RunRecord` (`completed`, `endedAt`, and counts from `Get-RunCounts`), then
+     `Exit-RunLock`.
 
   The run record carries `actingIdentity` from `GetIdentity()`, `planRepo`, `planTag`,
   `planRevision`, `planDigest`, `trustResult` and `windowSource` / `windowSettingStatus`. Every
@@ -349,7 +381,11 @@ have pending non-kernel, non-reboot patches. Each VM ends `succeeded` with
   `src/insub-maintenance/runbooks/Start-TuxletMaintenance.ps1`:
   1. `Connect-AzAccount -Identity -AccountId (Get-AutomationVariable OperatorClientId)`.
   2. Read the variables listed in contracts/admin-settings.md into `$Config`.
-  3. `Import-Module Tuxlet.Maintenance`, then `New-AzureAdapter`, then `Invoke-MaintenanceRun`.
+  3. `Import-Module Tuxlet.Maintenance`, then call `Invoke-MaintenanceRun` with
+     `-AdapterFactory @{ ModulePath = (Get-Module Tuxlet.Maintenance).Path; Command =
+     'New-AzureAdapter'; Arguments = @{ SubscriptionId; TableEndpoint; OperatorClientId } }`.
+     `New-AzureAdapter` must therefore be exported (a documented exception to the Public-only
+     rule).
   4. Write a one-line summary: runId, status and counts. Never tokens.
   5. `throw` when the status is `rejected` or `unavailable`, so the Automation job shows
      Failed.
@@ -382,6 +418,8 @@ The mutation log has zero `InstallPatches`, `RestartVm` and `RunSessionCheck` ca
   - Run ID selection after a trust failure follows data-model.md: the administrator window
     occurrence if the tag parses, otherwise the UTC day. A second tick in the same day writes
     no second record.
+  - A tick that is rejected mid-window, followed by a trusted tick in the same window: both the
+    `trust` row and the `run` row exist, and neither overwrote the other.
   - Every assertion includes "zero VM mutations".
 
 ### Implementation for User Story 2
@@ -389,10 +427,11 @@ The mutation log has zero `InstallPatches`, `RestartVm` and `RunSessionCheck` ca
 - [ ] T030 [US2] Extend `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1`
   with the trust-failure path:
   - Pick the run ID per the data-model.md rule ("Trust is evaluated first, on every tick").
-  - Write the record with `Add-TerminalRunRecord`. `status` is `rejected` for
+  - Write the record with `Add-TerminalRunRecord -Kind trust`. `status` is `rejected` for
     `untrusted` / `invalid` and `unavailable` for `unavailable`. It also carries
     `trustResult`, `trustReason`, `statusReason`, `startedAt` and `endedAt`.
-  - Then return. `GetVms` is never called, and no lock is taken.
+  - Then return. `GetVms` is never called, no lock is taken, and the `run` row of any run in
+    progress is not touched.
 - [ ] T031 [US2] In `src/insub-maintenance/Tuxlet.Maintenance/Private/Trust/Get-TrustedPlan.ps1`,
   add a defensive check that the revision used for both fetches equals the SHA that
   `Resolve-PlanRevision` returned. Add a comment that cites FR-006 explaining why there is no
@@ -421,8 +460,9 @@ skipped VMs have zero mutation-log entries and unchanged `PowerState` and `BootC
   - Scenario 5: the VM is stopped between `GetVms` and install, giving `skipped` /
     `notRunning`. A deleted VM (`GetPowerState` throws NotFound) gives `skipped` /
     `notRunning` with reason "deleted". In both cases there is no start and no install.
-  - Edge "Invalid enablement setting" at VM scope gives `settingInvalid`. At subscription scope,
-    every VM gets `settingInvalid` and the run record's `statusReason` says so.
+  - Edge "Invalid enablement setting" at VM scope gives `disabled:settingInvalid`. At
+    subscription scope, every VM gets `disabled:settingInvalid` and the run record's
+    `statusReason` says so.
   - Edge "Missing attribution": owner present but deployment missing gives `unowned`.
   - Precedence: a VM that is disabled *and* stopped reports `disabled`.
   - FR-008: across the whole suite, the mutation log never contains a method outside
@@ -433,8 +473,8 @@ skipped VMs have zero mutation-log entries and unchanged `PowerState` and `BootC
 - [ ] T033 [US3] Extend `src/insub-maintenance/Tuxlet.Maintenance/Private/Eligibility/Get-VmEligibility.ps1`.
   The final rule order is:
   1. `disabled`.
-  2. `settingInvalid`: a `tuxlet-maintenance` value other than `enabled` or `disabled`, at
-     either scope.
+  2. `disabled:settingInvalid`: a `tuxlet-maintenance` value other than `enabled` or
+     `disabled`, at either scope (FR-009 treats it as disabled).
   3. `notRunning`.
   4. `unowned`.
   5. `ineligible:notTargeted`.
@@ -544,6 +584,9 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
   - At the start of a run after a gap, exactly one `missed` run record is written, and a
     second tick writes no duplicate.
   - The health row validates against `health.schema.json`.
+  - SC-007: the `run` row's `endedAt` and the health row's `updatedAt` are written in the same
+    tick as the last `vmresults` row, at most 15 fake-clock minutes after it. A missed run is
+    visible through `Get-MaintenanceHealth` exactly when `now > nextDueBy`.
   - Scenario 3 (access denial) is RBAC. It is covered by T050 (role assignments) and the
     quickstart live scenario 6, and it is noted as not unit-testable.
 
@@ -559,7 +602,7 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
 - [ ] T044 [US5] Implement `Test-MissedRun` in
   `src/insub-maintenance/Tuxlet.Maintenance/Private/Schedule/Test-MissedRun.ps1`.
   - The run is missed if the health row's `nextDueBy < windowStart`.
-  - Then write one `missed` record with `Add-TerminalRunRecord`, run ID =
+  - Then write one `missed` record with `Add-TerminalRunRecord -Kind missed`, run ID =
     `Get-RunId -Start nextDueBy`.
   - Call it from `Invoke-MaintenanceRun.ps1` after the lock is acquired. Also call
     `Update-HealthRow` after every run-record write in `Invoke-MaintenanceRun.ps1`.
@@ -582,7 +625,18 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
 
 - [ ] T046 [P] Write `src/insub-maintenance/tests/Scenario/Recovery.Tests.ps1`:
   - Edge "Overlapping runs": a second run with a different run ID while the lock is held gives
-    a `skipped` record with reason "previous run active".
+    a `skipped` record (RK `skipped`) with reason "previous run active".
+  - **Same-window concurrent tick (C1)**: while job A holds the lease mid-run, job B ticks with
+    the same run ID. B gets `ActiveElsewhere`, writes nothing and makes zero VM calls. Run A and
+    B as real parallel runspaces on one fake state: across 20 iterations there are zero
+    duplicate `InstallPatches` for a VM and at most one `RestartVm` per VM per run ID.
+  - Lease expiry: kill A after VM 3 (stop its renewals), advance the clock past `expiresAt`,
+    and B gets `TakenOver` and finishes the run. A renewal by A after the takeover returns
+    `$false`, and A starts no further VMs.
+  - A completed run, ticked again in the same window, is a no-op: the `run` row is unchanged
+    and there are no new mutations.
+  - A tag moved mid-window, then `TakenOver`: the resumed run uses the revision in the `run`
+    row, and every `vmresults` row in the run has that revision.
   - Edge "Service restart mid-run": run the same run ID twice, the second time after a
     simulated crash post-install. The result is no duplicate `vmresults` row, no second
     `InstallPatches` for VMs that are final, and a re-assessment for the VM with the
@@ -603,18 +657,24 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
 - [ ] T048 Implement resume in
   `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1` and
   `Private/Patching/Invoke-VmMaintenance.ps1`, per data-model "Resume rules":
-  - If `Enter-RunLock` returns `Resumed`, skip VMs with a final `vmresults` row.
+  - If `Enter-RunLock` returns `TakenOver`, re-run `Get-TrustedPlan -Revision` with the `run`
+    row's `planRevision` (research R9), and skip VMs with a final `vmresults` row.
   - The `install` and `assess` markers re-enter at assessing.
   - The `RebootIssuedAt` marker means no restart: verify the power state, then assess.
-  - `HeldByOther` gives an `Add-TerminalRunRecord` with `skipped` / "previous run active".
+  - `HeldByOther` gives an `Add-TerminalRunRecord -Kind skipped` with "previous run active".
+  - `ActiveElsewhere` exits with no record (handled in T026).
 - [ ] T049 Implement the window cutoff and parallelism in
   `src/insub-maintenance/Tuxlet.Maintenance/Public/Invoke-MaintenanceRun.ps1`:
   - Before starting each VM, if `Now() > windowEnd - perVmTimeoutMinutes`, write
     `notReached` / "window ended".
-  - When `-ThrottleLimit > 1`, use `ForEach-Object -Parallel`. Each runspace imports the
-    module by path and gets the adapter through `$using:`. The real adapter is rebuilt per
-    runspace from a factory scriptblock in `$Config.AdapterFactory`.
-  - The fake must be thread-safe (T008).
+  - When `-ThrottleLimit > 1`, use `ForEach-Object -Parallel`. Pass only plain data through
+    `$using:`: the `AdapterFactory` hashtable, the plan, the run context and the VM. Never pass
+    script blocks or the adapter object, because PowerShell 7 rejects script blocks in
+    `$using:` and script methods have runspace affinity (research R10). Each runspace imports
+    the module by path and calls `& $factory.Command @($factory.Arguments)` to build its own
+    adapter. The fake shares state through its .NET concurrent state object (T008).
+  - Lease renewal (`Update-RunLock`) runs in each runspace after its VM finishes. On a 412, it
+    re-reads the lock and retries while the holder is still this job.
   - The runbook passes `-ThrottleLimit 10`.
 
 ---
@@ -628,7 +688,9 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
   - a storage account with `allowSharedKeyAccess: false`, `minimumTlsVersion: 'TLS1_2'` and
     `supportsHttpsTrafficOnly: true`;
   - tables `runs` and `vmresults`;
-  - a `Storage Table Data Contributor` assignment for the UAMI;
+  - the custom data-plane role(s) from contracts/operator-role.md "Data-plane role", assigned
+    to the UAMI at **table** scope: read and add only on `vmresults`; read, add and update on
+    `runs`. No `delete` anywhere, and no `Storage Table Data Contributor`;
   - a `Storage Table Data Reader` assignment for each entry in `adminPrincipalIds`;
   - an Automation account with the UAMI attached and a PowerShell 7.4 runtime environment;
   - the `Tuxlet.Maintenance` module from parameter `moduleContentUri`;
@@ -636,17 +698,22 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
   - the Automation variables from contracts/admin-settings.md;
   - an hourly schedule and a job schedule linking it to the runbook.
 
-  Every resource is tagged `tuxlet-component=insub-maintenance` and
-  `tuxlet-deployment=<deploymentId>`. There are no network resources and no public IP. Support
-  reader access is **not** created here; it is time-bound and out of band (FR-016).
+  Every resource is tagged `tuxlet-owner=<ownerId>` (a required parameter), 
+  `tuxlet-deployment=<deploymentId>` and `tuxlet-component=insub-maintenance`. This covers
+  constitution VII: owner and originating operation. There are no network resources and no
+  public IP. Support reader access is **not** created here; it is time-bound and out of band
+  (FR-016).
 - [ ] T051 [P] Write `src/insub-maintenance/infra/main.bicepparam.example` with placeholder
   values only: no real subscription, tenant or principal IDs.
 - [ ] T052 Write `src/insub-maintenance/tests/Contract/Infra.Tests.ps1`. It runs
   `bicep build --stdout` and asserts that:
   - the custom role actions equal the JSON block in contracts/operator-role.md;
+  - the data-plane role assignments are table-scoped, `vmresults` has no `update/action`, and
+    no role contains `entities/delete` or `Storage Table Data Contributor`;
   - there are no `Microsoft.Network/*` resources;
   - `allowSharedKeyAccess` is false;
-  - every resource has both tags.
+  - every resource has all three tags: `tuxlet-owner`, `tuxlet-deployment` and
+    `tuxlet-component`.
 
   If `bicep` is unavailable, the test is skipped with an explicit reason, never passed.
 
@@ -745,3 +812,6 @@ T050 main.bicep | T051 bicepparam.example
 - Within each story, write tests first and confirm they fail.
 - Never mark a task `[X]` unless its tests pass. A skipped test is recorded as skipped, not as
   passed.
+- Constitution "Work items": outside the experiment, each user story or phase gets one GitHub
+  Issue labelled `spec-work` that links to its section here. No Issue drafts are created on this
+  experiment branch, because drafting and publishing are not authorized.

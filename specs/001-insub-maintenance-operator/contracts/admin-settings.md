@@ -6,9 +6,9 @@ Version 1. All settings are Azure resource tags, read through Resource Graph (re
 
 | Scope | Tag | Values | Absent | Invalid |
 |---|---|---|---|---|
-| Subscription | `tuxlet-maintenance` | `enabled`, `disabled` (case-insensitive) | Enabled (opt-out, FR-009) | Treated as disabled for every VM. Reported as `settingInvalid`. |
+| Subscription | `tuxlet-maintenance` | `enabled`, `disabled` (case-insensitive) | Enabled (opt-out, FR-009) | Treated as disabled for every VM. Skip reason `disabled:settingInvalid`; the run's `statusReason` reports it. |
 | Subscription | `tuxlet-maintenance-window` | `<Day> <HH:mm> <N>h UTC`, where Day is `Sun`–`Sat`, `HH:mm` is 24-hour UTC and N is 1–8. Example: `Sat 02:00 4h UTC` | The plan's `defaultWindow` is used. | The plan's `defaultWindow` is used. Reported as `windowSettingStatus=invalid` (FR-001). |
-| VM | `tuxlet-maintenance` | `enabled`, `disabled` | Enabled | Treated as disabled. Skip reason `settingInvalid`. |
+| VM | `tuxlet-maintenance` | `enabled`, `disabled` | Enabled | Treated as disabled. Skip reason `disabled:settingInvalid`. |
 
 Rules:
 

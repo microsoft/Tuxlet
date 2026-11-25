@@ -120,8 +120,11 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
   1. **Pin.** The pin is stored as Automation variables `PlanRepo` (`owner/repo`), `PlanTag`,
      `PlanPath` and `DigestIndexPath`. The template sets them at deployment, and only an
      administrator changes them.
-  2. **Resolve.** Call `GET https://api.github.com/repos/{repo}/git/ref/tags/{tag}`. For an
-     annotated tag, follow up with `GET /git/tags/{sha}` to get the commit SHA.
+  2. **Resolve.** Read the tag from git's smart-HTTP ref advertisement:
+     `GET https://github.com/{repo}.git/info/refs?service=git-upload-pak`. Parse the pkt-line
+     response for `refs/tags/{tag}`. For an annotated tag, the peeled line
+     `refs/tags/{tag}^{}` gives the commit SHA, so no second request is needed. A tag missing
+     from the advertisement is `untrusted` / `tag not found`.
   3. **Fetch.** Get `https://raw.githubusercontent.com/{repo}/{commitSha}/{PlanPath}` and
      `{DigestIndexPath}` at the same SHA.
   4. **Verify.** Compute SHA-256 over the plan file's raw bytes. The plan is trusted only if
@@ -132,13 +135,20 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
   6. **Classify failures.** Failures map to these reasons:
      - `untrusted`: no pin, wrong repo, tag not found, digest mismatch or entry missing.
      - `invalid`: schema or parse failure.
-     - `unavailable`: network failure, 5xx or rate limit (HTTP 403/429 with rate-limit
+     - `unavailable`: network failure, 5xx, or throttling (HTTP 429, or 403 with rate-limit
        headers).
   7. **No fallback.** Nothing is cached between runs.
 - **Rationale**:
   - Only public GitHub endpoints are used, unauthenticated, so there is no secret (constitution
     I and II).
-  - The unauthenticated rate limit (60 requests per hour) is far above our 3 requests per run.
+  - Trust is evaluated on every hourly tick (see data-model "Trust is evaluated first"). The
+    REST API's unauthenticated limit is 60 requests per hour **per source IP**, and Automation
+    cloud sandboxes share egress IPs with other tenants. Throttling there would show up as
+    `unavailable` and block patching for reasons unrelated to this subscription. Ref discovery
+    and raw content are not counted against the REST API quota. That is three requests per
+    tick: refs, plan and index.
+  - *Unverified*: GitHub's general limits on git smart-HTTP and raw content at this volume.
+    Recorded in speedrun-notes.md for the live run.
 - **Publisher obligations**: protect the release tag with a GitHub tag ruleset, and update the
   digest index in the same commit as the plan. These are documented in the operating record.
 - **Alternatives**:
@@ -151,22 +161,36 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
   subscription.
   - **Settings.** `allowSharedKeyAccess: false`, minimum TLS 1.2, public network access
     enabled for the Automation cloud sandbox (see the note below).
-  - **Tables.** `runs` holds run records, the lock row and the health row. `vmresults` holds
-    one audit entry per VM per run.
-  - **Keys.** PartitionKey is the run ID. RowKey is the VM resource ID, hashed to be
-    key-safe, or a fixed row name.
-  - **Writes.** Writes use REST `Insert Entity`. A 409 Conflict means the entry already exists
-    and counts as idempotent success.
-  - **Access.** The operator has *Storage Table Data Contributor*. Administrators get *Storage
-    Table Data Reader*. Support gets a reader grant only through a time-bound PIM-eligible
-    assignment.
+  - **Tables.**
+    - `runs` holds run records, trust, missed and skipped records, the lock row, the health
+      row and per-VM progress markers. These are the operator's working state.
+    - `vmresults` holds only the audit entries: one per VM per run, insert-only.
+  - **Keys.** PartitionKey is the run ID. In `vmresults`, RowKey is the VM resource ID hashed
+    to be key-safe. In `runs`, RowKey is a fixed record kind (`run`, `trust`, `missed`,
+    `skipped`) or `progress:<hash>`.
+  - **Writes.** Audit writes use REST `Insert Entity`. A 409 Conflict means the entry already
+    exists and counts as idempotent success.
+  - **Access.** A custom data-plane role, *Tuxlet Maintenance Records Writer*, is assigned per
+    table, with no `delete` anywhere:
+    - on `vmresults`: `entities/read` and `entities/add/action` only, so it can insert but not
+      update or delete;
+    - on `runs`: `entities/read`, `entities/add/action` and `entities/update/action`.
+
+    Administrators get *Storage Table Data Reader*. Support gets a reader grant only through a
+    time-bound PIM-eligible assignment. *Unverified*: that Insert Entity needs only
+    `add/action` when assigned at table scope. Checked in the live run.
 - **Rationale**:
   - Table storage is cheap, queryable from the portal, `az` CLI and PowerShell, and in the
     subscription.
   - Deterministic keys provide idempotency (constitution V) without a separate dedupe store.
-- **Residual risk**: Contributor rights technically allow deletes, so the operator could delete
-  records. Append-only behavior is enforced by code, not by the platform. M2 could add immutable
-  blob export. This is recorded in the operating record.
+- **Residual risk**:
+  - VM audit entries are append-only at the platform level: the operator cannot update or
+    delete them.
+  - Run-level records in `runs` (including rejected, missed and skipped records) can still be
+    updated by the operator, though not deleted, because the lock, health and progress rows
+    share that table.
+  - A subscription Owner can delete anything. M2 could add immutable blob export. This is
+    recorded in the operating record.
 - **Network note**: Automation cloud jobs have no VNet integration. Private endpoints would
   require a Hybrid Runbook Worker, which is out of scope for the experiment. Access is
   identity-only, with shared key disabled.
@@ -178,15 +202,33 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
 
 ## R8. Single active run (FR-003)
 
-- **Decision**: A lock row lives in `runs` (`PK=lock`, `RK=subscription`).
-  - **Acquire.** Insert the row, or replace it with `If-Match: <etag>` when the existing lock's
-    `expiresAt < now`. A 412 Precondition Failed means another run holds the lock.
-  - **Lifetime.** `expiresAt` = window end + 30 minutes.
-  - **Same run.** If the lock's `runId` equals our run ID, it is a restart of this run (R9):
-    take over the lock and resume.
-  - **Different run.** If another run ID holds an unexpired lock, the run is recorded as
-    `skipped` with reason `previous run active`.
+- **Decision**: A lock row lives in `runs` (`PK=lock`, `RK=subscription`), with fields `runId`,
+  `holderId`, `acquiredAt`, `heartbeatAt` and `expiresAt`.
+  - **Holder.** Each job invocation generates a random `holderId` (a GUID) at start. The holder
+    is the job, not the run, so two jobs working on the same run ID can tell each other apart.
+  - **Lease.** `expiresAt` = now + `perVmTimeoutMinutes` + 15 minutes (60 minutes by default).
+    The holder renews the lease with `If-Match` after each VM finishes, and before starting
+    each VM. A lease can therefore expire only if the holder has stopped making progress for
+    longer than any single VM can take.
+  - **Acquire.** Insert the row, or replace it with `If-Match: <etag>` when the lease has
+    expired. A 412 Precondition Failed means another job won the race.
+  - **Results:**
+    - `Acquired`: no lock, or an expired lock for a different run ID. Start a new run.
+    - `TakenOver`: an expired lock for the **same** run ID. The previous job died or was
+      unloaded, so resume this run (R9).
+    - `ActiveElsewhere`: an unexpired lock for the **same** run ID held by another job. This
+      tick exits without writing anything, because the run is already being worked on. This is
+      the normal case for the hourly ticks during a long run.
+    - `HeldByOther`: an unexpired lock for a **different** run ID. The new run is recorded as
+      `skipped` with reason `previous run active` (spec edge "Overlapping runs").
+  - **Lost lease.** If a renewal returns 412 or finds another `holderId`, the job stops
+    starting new VMs, finishes the VM it is on, and exits. The new holder resumes from the
+    markers.
+  - **Release.** On completion the holder sets `expiresAt` = now.
 - **Rationale**: ETag optimistic concurrency is atomic in Table storage, with no extra service.
+  Keying the lock on the job, not the run ID, is what prevents two jobs from working on the
+  same VM at once. Without it, every hourly tick during a multi-hour run would "resume" in
+  parallel with the live job and could reboot a VM twice (FR-011).
 - **Alternatives**:
   - A blob lease. Maximum 60 seconds, so it needs renewal from parallel runspaces.
   - Automation's own job concurrency. Not exposed reliably.
@@ -196,6 +238,14 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
 - **Decision**: The run ID is
   `{subscriptionId}:{windowStartUtc:yyyyMMddTHHmmZ}`, the occurrence of the effective window.
   - Every tick inside the same window computes the same run ID.
+  - Before taking the lock, a tick reads the `run` record. If its status is `completed`, the
+    tick does nothing. The run is never reopened or recounted.
+  - A resumed run (`TakenOver`) uses the plan revision already in its `run` record. It
+    re-verifies that revision against its digest index, without resolving the tag again. A
+    revision published mid-window takes effect at the next window, so one run never mixes
+    revisions (FR-004, FR-017).
+  - Run counts are computed from the `vmresults` rows in the run's partition, not from memory,
+    so a resumed run reports the whole run.
   - A VM with a final result row for this run ID is skipped on resume.
   - A VM with an `inProgress` marker row is *re-observed*: assess it, then classify it. It is
     never re-installed blindly.
@@ -210,7 +260,15 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
 ## R10. Scale and time (FR-023, SC-010)
 
 - **Decision**: VMs are processed with `ForEach-Object -Parallel -ThrottleLimit 10`.
-  - Each runspace signs in with `Connect-AzAccount -Identity -AccountId <uamiClientId>`.
+  - PowerShell 7 rejects script blocks passed through `$using:`, and script methods keep
+    affinity to the runspace that created them. So the adapter is never passed into a parallel
+    runspace. Instead, `Invoke-MaintenanceRun` takes an **adapter factory**, a plain hashtable
+    `@{ ModulePath; Command; Arguments }`. Each runspace imports `ModulePath` and calls
+    `Command @Arguments` to build its own adapter.
+  - Shared state crosses runspaces only as .NET reference types, for example the fake
+    adapter's `ConcurrentDictionary` and `ConcurrentQueue` state object.
+  - Each runspace of the real adapter signs in with
+    `Connect-AzAccount -Identity -AccountId <uamiClientId>`.
   - No new VM is started once `now > windowEnd - perVmTimeout`. VMs not started get
     `notReached` with reason `window ended`.
   - `-MaximumDuration` for each VM is `PT45M`, taken from the plan's `perVmTimeoutMinutes`
@@ -293,12 +351,19 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
 
 - **Decision**: `infra/main.bicep` deploys these resources:
   - the UAMI;
-  - the custom role definition and assignment at subscription scope;
+  - the custom role definitions: the control-plane operator role at subscription scope, and the
+    data-plane records role assigned per table (R7);
   - the storage account and tables, with role assignments for the operator and readers;
   - the Automation account (PowerShell 7.4 runtime environment) with the runbook, the module,
     the variables, and an hourly schedule linked to the runbook.
 
-  Every resource is tagged `tuxlet-component=insub-maintenance` and `tuxlet-deployment=<id>`.
+  Every resource is tagged with:
+  - `tuxlet-owner=<ownerId>`, the administrator principal responsible for the deployment;
+  - `tuxlet-deployment=<id>`, the originating operation;
+  - `tuxlet-component=insub-maintenance`.
+
+  This meets constitution VII, which requires owner and originating operation on every created
+  resource.
 - **Local validation**: `bicep build` and `bicep lint`. `az bicep` failed locally with a
   CoreLib load error, so the standalone Bicep CLI is used. `what-if` needs a subscription and
   is not run.
@@ -328,9 +393,9 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
 |---|---|
 | Owner | TODO: a named Tuxlet team owner. A human must set this; it is not invented here. |
 | Hosting | Azure Automation account (PowerShell 7.4) in the hosting subscription, hourly schedule |
-| Identity | UAMI `tuxlet-maint-operator`, custom role [operator-role.md](contracts/operator-role.md), plus Storage Table Data Contributor on its own account |
+| Identity | UAMI `tuxlet-maint-operator`, custom role [operator-role.md](contracts/operator-role.md), plus the table-scoped *Tuxlet Maintenance Records Writer* data role (no delete; insert-only on `vmresults`) |
 | Data boundary | Reads VM metadata and tags, update metadata and an SSH session count. Writes run and VM records to the subscription's storage account. Outbound: public GitHub (plan fetch only). No VM content, no secrets. |
 | Health signal | Health row (R12). `nextDueBy` overdue means missed. `lastRunStatus` shows the outcome. |
-| Failure modes | Plan untrusted, invalid or unavailable: no changes. Lock held: skipped. Per-VM failed, unverified or not reached. Automation unload: resume. Storage unavailable: the run aborts before any VM change (results can't be recorded, so no action is taken). |
+| Failure modes | Plan untrusted, invalid or unavailable: no changes. Lock held by another run: skipped. Same run active in another job: the tick exits. Holder job dies: the lease expires within 60 minutes and the next tick takes over. Per-VM failed, unverified or not reached. Automation unload: resume. Storage unavailable: the run aborts before any VM change (results can't be recorded, so no action is taken). |
 | Recovery | Fix the cause. The next hourly tick in the window resumes, or the next window runs. No backlog replay. RTO is one maximum interval. |
 | Dependencies | Provisioning writes the attribution tags and disables `unattended-upgrades` and `AutomaticByPlatform`. The publisher protects the tag and keeps the digest index. The M1 §6.6 retention decision. |
