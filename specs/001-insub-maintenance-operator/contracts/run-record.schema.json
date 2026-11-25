@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/microsoft/Tuxlet/specs/001-insub-maintenance-operator/contracts/run-record.schema.json",
+  "title": "Tuxlet maintenance run record",
+  "description": "One record per maintenance run (table 'runs', PartitionKey=runId, RowKey='run'). Also the audit entry for rejected, unavailable, missed and skipped runs (FR-015).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "runId", "startedAt", "actingIdentity", "status", "trustResult"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "runId": { "type": "string", "pattern": "^[0-9a-f-]{36}:[0-9]{8}T[0-9]{4}Z$" },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "endedAt": { "type": ["string", "null"], "format": "date-time" },
+    "actingIdentity": { "type": "string", "minLength": 1, "description": "Principal (object) ID of the operator identity." },
+    "planRepo": { "type": ["string", "null"] },
+    "planTag": { "type": ["string", "null"] },
+    "planRevision": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" },
+    "planDigest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "trustResult": { "enum": ["trusted", "untrusted", "invalid", "unavailable", "notEvaluated"] },
+    "trustReason": { "type": ["string", "null"], "maxLength": 500 },
+    "windowSource": { "enum": ["admin", "default", null] },
+    "windowSettingStatus": { "enum": ["valid", "invalid", "absent", null] },
+    "status": { "enum": ["inProgress", "completed", "rejected", "unavailable", "missed", "skipped"] },
+    "statusReason": { "type": ["string", "null"], "maxLength": 500 },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "considered": { "type": "integer", "minimum": 0 },
+        "succeeded": { "type": "integer", "minimum": 0 },
+        "rebootHeld": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "unverified": { "type": "integer", "minimum": 0 },
+        "skipped": { "type": "integer", "minimum": 0 },
+        "notReached": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

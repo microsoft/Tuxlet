@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/microsoft/Tuxlet/specs/001-insub-maintenance-operator/contracts/health.schema.json",
+  "title": "Tuxlet maintenance health signal",
+  "description": "Passive health row (table 'runs', PartitionKey='health', RowKey='subscription'). Readers treat now > nextDueBy as a missed run, so missed runs are visible even when the service is not running (FR-020).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "updatedAt", "lastRunId", "lastRunStatus", "planTrustStatus", "nextDueBy"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "lastRunId": { "type": "string" },
+    "lastRunStatus": { "enum": ["inProgress", "completed", "rejected", "unavailable", "missed", "skipped"] },
+    "lastRunEndedAt": { "type": ["string", "null"], "format": "date-time" },
+    "lastSuccessfulRunEndedAt": { "type": ["string", "null"], "format": "date-time" },
+    "planTrustStatus": { "enum": ["trusted", "untrusted", "invalid", "unavailable", "notEvaluated"] },
+    "planRevision": { "type": ["string", "null"] },
+    "windowSettingStatus": { "enum": ["valid", "invalid", "absent", null] },
+    "nextDueBy": { "type": ["string", "null"], "format": "date-time", "description": "lastSuccessfulRunEndedAt + plan maxIntervalDays. Null until the first successful run; readers treat null with no successful run as 'never run'." }
+  }
+}

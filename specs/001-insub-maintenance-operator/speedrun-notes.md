@@ -1,0 +1,76 @@
+# Speedrun experiment notes (not for merge)
+
+Branch `exp/m1-insub-speedrun`, forked from tag `insub-spec-clean` (`921d549`). This branch tests
+how far the Spec Kit flow can carry the M1 In-sub maintenance operator toward implementation.
+Nothing here is an accepted decision. The clean spec on `dev/m1-insub-service-spec` remains the
+reviewable baseline.
+
+## Experiment assumptions (stand-ins for open M1 decisions)
+
+Recorded 2026-11-25 by the human driver. These stand in for the maintenance operator design
+decision (M1 §7) only inside this experiment.
+
+| Open decision | Experiment assumption |
+|---|---|
+| Language | PowerShell 7.4 |
+| Hosting | Azure Automation runbook on a schedule, running under a user-assigned managed identity |
+| Update mechanism | Update Manager's on-demand install and assessment APIs, called by the runbook. A Run Command check for open SSH sessions decides the reboot setting. Update Manager's own maintenance schedules are not used |
+| Plan trust | Protected release tag resolved to a revision, plus a SHA-256 digest that must appear in a digest index in the same repository (clarify Q1 replaced the original "pinned commit SHA" assumption) |
+| Infrastructure | Bicep, validated locally and never deployed |
+
+## Constitution waivers (experiment only)
+
+- "Critical-path build work starts only after its governing decision is recorded": waived. The
+  assumptions above stand in for the decision.
+- Review gates: kept. The human approves each `/speckit-*` step quickly.
+- No Azure deployments, no published Issues or PRs, and no merge to main without separate
+  authorization.
+
+## Retro log
+
+Notes on how well each step worked, written to inform the M1 pilot's adopt/adapt/drop decision.
+
+### `/speckit-clarify` (2026-11-25)
+
+- Five questions asked and answered:
+  1. B: tag plus digest index.
+  2. A: ownership means developer and deployment.
+  3. C: the plan sets the interval and the admin sets the window.
+  4. B: 50 VMs, with "not reached" VMs carried to the next run.
+  5. B: passive health signal only.
+- What it caught: it found real design gaps that `/speckit-specify` missed: plan propagation, the
+  scheduling owner, scale against Automation's roughly 3-hour job limit, and alerting. Q1 and Q4
+  directly change the architecture.
+- Friction:
+  - Q1 made the earlier commit-pin wording (FR-005, Story 2) contradictory. The skill's
+    "no contradictions" check caught it only because someone ran the final pass by hand.
+  - Clarify keeps adding known gaps (CR-13, CR-15, CR-24). Speed comes at the cost of accepting
+    debt.
+- New in the spec: FR-023 and SC-010. Gaps carried forward: no active alerting, and plan trust
+  in the same repository.
+
+### `/speckit-plan` (2026-11-25)
+
+- Artifacts: `plan.md`, `research.md` (R1–R18), `data-model.md`, `quickstart.md`, and five
+  JSON Schemas plus two Markdown contracts in `contracts/`.
+- The Constitution Check found real issues and logged them:
+  - a violation of III (PowerShell outside the shared core);
+  - a gap in IX (no live runs);
+  - the decision-first workflow, waived for the experiment.
+
+  All three are in Complexity Tracking. The gate passes only because the experiment waiver
+  exists. In a real run, III would need a human ruling.
+- What planning caught that clarify didn't:
+  - Using `IfRequired` reboots makes the session check stale, so we switched to `NeverReboot`
+    plus a controlled restart.
+  - `unattended-upgrades` and `AutomaticByPlatform` patch VMs behind the operator's back.
+  - `runCommand/action` is effectively root on every VM.
+  - The operator can delete its own "append-only" audit rows.
+  - Automation's 3-hour unload forces deterministic run IDs and resume markers.
+- Spec drift: planning found that FR-014 was missing `notReached` (a clarify Q4 integration
+  bug) and fixed it in the spec. Lesson: clarify's own validation step is weaker than it claims.
+- Unverified claims to check during implementation or live testing:
+  - Automation's restart-after-unload behavior;
+  - whether `InstallPatches` honors `PackageNameMaskToExclude` for metapackage dependencies;
+  - Azure Linux 3 support;
+  - whether Run Command polling needs `locations/operations/read`.
