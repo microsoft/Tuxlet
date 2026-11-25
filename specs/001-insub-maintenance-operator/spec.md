@@ -30,6 +30,24 @@ subscription-local service. See [Dependencies and Open Decisions](#dependencies-
 - Q: How must patching treat kernels?
   → A: Exclude all kernel updates in M1. Kernel security fixes are a known gap until M2.
 
+### Session 2026-11-25
+
+- Q: When the plan publisher releases a new plan revision, how does a subscription start using it?
+  → A: The pin follows a protected release tag. The service accepts a new revision only if its
+  digest appears in a digest index that the publisher maintains in the same repository.
+- Q: What ownership information must a VM carry for the operator to treat it as owned?
+  → A: The responsible developer and the originating deployment, matching what M1 provisioning
+  records. Owning team (CR-24) is not required in M1.
+- Q: Who decides when maintenance runs in a subscription?
+  → A: The plan sets the maximum interval between runs and a default window. The subscription
+  administrator can choose the day and time window within that interval.
+- Q: How many VMs in one subscription must a single maintenance run handle, and how long may the
+  run take?
+  → A: Up to 50 VMs per subscription. The run must finish within the effective maintenance window.
+  VMs the run did not reach are recorded as "not reached" and are handled by the next run.
+- Q: Should rejected, failed, unavailable or missed runs actively alert the administrator?
+  → A: No. They are shown in the health signal only. Active alerting is deferred to M2.
+
 ## User Scenarios & Testing *(mandatory)*
 
 Actors used below:
@@ -88,11 +106,12 @@ changes, and that each rejection reason is recorded.
 
 **Acceptance Scenarios**:
 
-1. **Given** plan content that differs from the content the pin identifies, **When** a run
-   starts, **Then** the run is rejected as untrusted, no VM is changed, and the rejection is
-   recorded with its reason.
-2. **Given** a plan from a source or revision other than the configured pin, **When** a run
-   starts, **Then** it is rejected the same way.
+1. **Given** plan content whose digest is not in the digest index at the resolved revision,
+   **When** a run starts, **Then** the run is rejected as untrusted, no VM is changed, and the
+   rejection is recorded with its reason.
+2. **Given** a plan from a source other than the configured pin, or from a revision other than
+   the one the pinned tag resolves to, **When** a run starts, **Then** it is rejected the same
+   way.
 3. **Given** the pinned plan source is unreachable, **When** a run starts, **Then** no VM is
    changed, and the run is recorded as "plan unavailable", which is distinct from "plan
    untrusted".
@@ -184,8 +203,8 @@ unauthorised identity cannot read them.
 1. **Given** completed runs, **When** an authorised administrator queries the hosting
    subscription, **Then** they see each run's start and end time, plan revision, trust result,
    and per-VM results with reasons.
-2. **Given** a scheduled run did not happen, **When** the next schedule interval has passed,
-   **Then** the health signal shows the run as missed and shows the time since the last
+2. **Given** no run has happened within the plan's maximum interval, **When** that interval
+   passes, **Then** the health signal shows the run as missed and shows the time since the last
    successful run.
 3. **Given** an identity without read access to maintenance data, including a support identity
    without an active grant, **When** it queries runs or audit entries, **Then** access is denied.
@@ -194,6 +213,12 @@ unauthorised identity cannot read them.
 
 ### Edge Cases
 
+- **Tag moved to unapproved content**: the pinned release tag moves to a revision whose plan digest
+  is not in that revision's digest index. The run is rejected as untrusted, and the service does
+  not fall back to the previously used revision.
+- **Invalid maintenance window**: the administrator chooses a window that cannot satisfy the
+  plan's maximum interval, for example a monthly window when the plan requires weekly runs. The
+  setting is reported as invalid, and runs use the plan's default window.
 - **Overlapping runs**: a scheduled run is due while the previous one is still in progress. The
   new run does not start in parallel. It is recorded as skipped with reason "previous run active".
 - **Service restart mid-run**: no VM gets updates applied twice in a way that is unsafe to repeat.
@@ -212,8 +237,8 @@ unauthorised identity cannot read them.
   closed, is treated as disabled, and the setting error is reported.
 - **Empty plan**: the plan is valid but targets no VMs in this subscription. The run completes
   with zero targeted VMs and is still recorded.
-- **Missing attribution**: owner attribution is present but incomplete, for example no owning
-  team. The VM is treated as unowned.
+- **Missing attribution**: owner attribution is present but incomplete, for example no
+  responsible developer or no originating deployment. The VM is treated as unowned.
 - **Telemetry outage**: the subscription's diagnostics store is unavailable. Maintenance results
   must not be reported as successful without their audit entries. The outage is visible and kept
   separate from VM state.
@@ -224,9 +249,14 @@ unauthorised identity cannot read them.
 
 **Scheduling and independence**
 
-- **FR-001**: The In-sub Service MUST run maintenance on a schedule defined by the trusted plan
-  and the subscription's enablement settings, with no developer client, laptop or developer
-  credential involved.
+- **FR-001**: The In-sub Service MUST run maintenance with no developer client, laptop or developer
+  credential involved. Run timing works as follows:
+  - The trusted plan sets the maximum interval between runs and a default maintenance window.
+  - The subscription administrator MAY choose a recurring maintenance window (day and time) that
+    replaces the default.
+  - Runs start only inside the effective window.
+  - An administrator window that cannot satisfy the plan's maximum interval MUST be rejected as
+    invalid and reported. The service then uses the plan's default window.
 - **FR-002**: The In-sub Service MUST run entirely within the hosting subscription. Its compute,
   state, audit entries and diagnostics stay in that subscription.
 - **FR-003**: At most one maintenance run MUST be active per subscription at a time. A run that is
@@ -234,11 +264,17 @@ unauthorised identity cannot read them.
 
 **Plan trust**
 
-- **FR-004**: Before each run, the In-sub Service MUST load the maintenance plan from the source
-  and revision pinned for this subscription, and MUST verify the plan's integrity against that
-  pin before acting.
-- **FR-005**: If the plan is unpinned, comes from a different source or revision, fails integrity
-  verification, cannot be parsed, or is unavailable, the run MUST NOT change any VM. It MUST
+- **FR-004**: Before each run, the In-sub Service MUST:
+  - resolve the subscription's pinned plan source and protected release tag to a specific
+    revision;
+  - load the plan at that revision;
+  - verify that the plan's digest appears in the publisher's digest index at the same revision.
+
+  A new revision published under the pinned tag is picked up automatically at the next run
+  without re-provisioning. Each run MUST record the revision and digest it used.
+- **FR-005**: If no pin is configured, or the plan comes from a source other than the pin, or from
+  a revision other than the one the pinned tag resolves to, or its digest is not in the digest
+  index, or it cannot be parsed, or it is unavailable, the run MUST NOT change any VM. It MUST
   record a distinct reason: untrusted, invalid, or unavailable.
 - **FR-006**: The In-sub Service MUST NOT fall back to a cached, earlier or built-in plan when the
   pinned plan is rejected or unavailable.
@@ -248,8 +284,8 @@ unauthorised identity cannot read them.
 - **FR-007**: The In-sub Service MUST act only on VMs that meet all of these conditions:
   - running;
   - maintenance enabled at both the subscription and the VM;
-  - a complete owner attribution for this deployment, covering at least the responsible
-    developer and the owning team;
+  - a complete owner attribution for this deployment: the responsible developer and the
+    originating deployment;
   - targeted by the plan;
   - running a supported OS;
   - setup finished.
@@ -288,7 +324,8 @@ unauthorised identity cannot read them.
   - patched, reboot held;
   - failed, with the stage and reason;
   - unverified;
-  - skipped, with a reason.
+  - skipped, with a reason;
+  - not reached, when the run's window ended before the VM was started (FR-023).
 
   Succeeded MUST be recorded only when a check on the VM itself confirms that no in-scope updates
   remain pending and any required reboot has completed. A command return code alone is not enough.
@@ -333,9 +370,16 @@ unauthorised identity cannot read them.
   - the outcome of the last run;
   - missed runs;
   - the current plan trust status.
+
+  In M1 the health signal is passive. The service MUST NOT require an alert rule or notification
+  target to operate.
 - **FR-021**: After an interruption (service restart, lost response or platform outage), the next
   run MUST determine each VM's state again from the VM, without re-applying steps that are unsafe
   to repeat. Missed runs MUST NOT be replayed as a backlog.
+- **FR-023**: A run MUST support up to 50 VMs per subscription and MUST NOT start new VM
+  maintenance after its effective maintenance window ends. Each VM the run did not reach MUST get
+  a "not reached" result with a reason, and the next run MUST consider it again. A VM MUST NOT be
+  left without a result.
 - **FR-022**: The service MUST have an operating record approved before its deployment is accepted
   for M1 exit. The record documents:
   - owner;
@@ -348,27 +392,32 @@ unauthorised identity cannot read them.
 ### Key Entities *(include if feature involves data)*
 
 - **Maintenance plan**: the declarative description of what to apply and when. It covers:
-  - the schedule;
+  - the maximum interval between runs;
+  - the default maintenance window;
   - the update classes;
   - the target selection;
   - the supported operating systems;
   - the reboot policy.
 
   It comes from the pinned public plan source and is identified by source and revision.
-- **Plan pin**: the subscription's configured trust anchor. It records the expected plan source,
-  the revision and the integrity reference. It is set when the service is deployed and is changed
-  only by an administrator.
+- **Plan pin**: the subscription's configured trust anchor. It records the plan source, the
+  protected release tag and the location of the digest index. It is set when the service is
+  deployed and is changed only by an administrator.
+- **Digest index**: the publisher's list of approved plan digests. It is kept in the plan
+  repository at the same revision as the plan it approves.
 - **Enablement setting**: the administrator's on/off choice, at subscription and VM scope.
-- **Owner attribution**: the responsible developer, owning team and originating deployment
-  recorded on a VM. A VM without complete attribution is unowned.
+- **Maintenance window setting**: the administrator's optional recurring day and time window for
+  the subscription. It must fit within the plan's maximum interval.
+- **Owner attribution**: the responsible developer and the originating deployment recorded on a VM
+  by provisioning. A VM without both is unowned. Owning team is not required in M1.
 - **Maintenance run**: one scheduled execution. It records:
   - its identifier;
   - its start and end time;
   - the plan revision and trust result;
   - its status (completed, rejected, unavailable, missed or skipped);
   - its VM results.
-- **VM maintenance result**: one VM's outcome in one run, with its reason, the update count, the
-  reboot status and how the outcome was checked.
+- **VM maintenance result**: one VM's outcome in one run (succeeded, failed, skipped or not
+  reached), with its reason, the update count, the reboot status and how the outcome was checked.
 - **Audit entry**: the append-only record of a run or VM-level action, stored in the hosting
   subscription with the fields in FR-015.
 - **Active session signal**: whether an interactive SSH session is open on the VM. Its value is
@@ -402,9 +451,12 @@ unauthorised identity cannot read them.
   - what it did to each VM;
   - why any VM was skipped or failed.
 
-  A missed run is visible within one schedule interval.
+  A missed run is visible within one maximum interval as set by the plan.
 - **SC-008**: The operating record in FR-022 is complete and approved by the named owner before
   the M1 gate.
+- **SC-010**: In a test with 50 eligible VMs and a window too short to reach all of them, the run
+  ends within the window, every VM has exactly one result, and every "not reached" VM is
+  maintained or given a result by the next run.
 
 ## Assumptions
 
@@ -417,12 +469,20 @@ unauthorised identity cannot read them.
   approved in the recipe manifest (M1 §6.1, §7).
 - Developers are not notified before maintenance in M1. Advance notification is M2 (CR-12). The
   absence of notification is recorded as a known gap.
-- Known M1 gaps accepted at clarification (2026-11-24) and carried to M2 planning:
+- Known M1 gaps accepted at clarification (2026-11-24 and 2026-11-25) and carried to M2 planning:
   - Reboot hold covers interactive SSH only. Detached terminal sessions and agent or background
     work can be interrupted by a maintenance reboot (CR-11).
   - Held reboots have no maximum hold, so a VM with a permanently open session can keep
     non-kernel updates applied but not activated by reboot.
   - Kernel updates, including kernel security fixes, are not applied in M1 (CR-05, CR-15).
+  - Plan trust relies on the digest index in the same repository as the plans. Someone who
+    compromises that repository or its release tag can publish a plan and a matching digest.
+    This does not meet the tested public-repository-compromise mitigation in CR-15. Signing or
+    out-of-repository trust is carried to M2.
+  - Ownership checks do not require an owning team, so the team part of the CR-24 ownership
+    record is not enforced by maintenance in M1.
+  - Administrators are not actively alerted to rejected, failed, unavailable or missed runs. A
+    rejected plan stops all patching until someone checks the health signal (CR-13).
 - Maintenance history and health are read from data in the hosting subscription. Showing
   maintenance results in the CLI and VS Code extension is out of scope for M1. If added later, it
   goes through the shared core and the CLI (constitution principle III).
@@ -432,6 +492,8 @@ unauthorised identity cannot read them.
   decision (M1 §6.6). This feature does not set retention.
 - Diagnostics stay in the hosting subscription. Any export across subscriptions depends on the
   export boundary and privacy decisions in M1 §6.6 and is not part of this feature.
+- Subscriptions with more than 50 maintained VMs are out of scope for M1. Larger scale is
+  revisited with M2 fleet sizing.
 
 ## Scope Boundaries
 
@@ -491,3 +553,8 @@ make the decisions.
 | Health signal, failure, recovery, operating record | Constitution VIII; CR-13, CR-14 |
 | Local diagnostics and support access | M1 §6.6; constitution II, VII |
 | Out of scope: lifecycle actions, notifications | M1 §2; CR-12 |
+| Plan pin by release tag and digest index | Architecture §4.2; CR-15 (gap); clarification 2026-11-25 |
+| Ownership: developer and deployment | M1 §6.2; CR-24 (partial); clarification 2026-11-25 |
+| Maintenance window within plan interval | M1 §6.5; clarification 2026-11-25 |
+| Scale: 50 VMs, not-reached carry-over | Constitution IV, V; clarification 2026-11-25 |
+| Passive health signal, no active alerts | Constitution IV, VIII; CR-13 (gap); clarification 2026-11-25 |
