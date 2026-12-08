@@ -1,6 +1,6 @@
 # Tuxlet client mock
 
-Static UI stub for the client proposal in [`docs/internal/tuxlet-client-architecture-proposal.md`](../../docs/internal/tuxlet-client-architecture-proposal.md).
+Static UI stub for the [client architecture design](../../docs/internal/tuxlet-client-architecture-design.md).
 It contains:
 
 - `packages/core` - static design-time fixtures and stub responses.
