@@ -155,6 +155,36 @@ resource runtime 'Microsoft.Automation/automationAccounts/runtimeEnvironments@20
   }
 }
 
+resource azAccountsPackage 'Microsoft.Automation/automationAccounts/runtimeEnvironments/packages@2024-10-23' = {
+  parent: runtime
+  name: 'Az.Accounts'
+  properties: {
+    contentLink: {
+      uri: 'https://www.powershellgallery.com/api/v2/package/Az.Accounts/5.5.3'
+    }
+  }
+}
+
+// Match the versions used by local and CI validation, rather than relying on the base bundle.
+var azDependencies = [
+  { name: 'Az.Compute', version: '11.9.0' }
+  { name: 'Az.ResourceGraph', version: '1.3.0' }
+  { name: 'Az.Resources', version: '10.2.0' }
+]
+
+resource azPackages 'Microsoft.Automation/automationAccounts/runtimeEnvironments/packages@2024-10-23' = [for package in azDependencies: {
+  parent: runtime
+  name: package.name
+  properties: {
+    contentLink: {
+      uri: 'https://www.powershellgallery.com/api/v2/package/${package.name}/${package.version}'
+    }
+  }
+  dependsOn: [
+    azAccountsPackage
+  ]
+}]
+
 resource modulePackage 'Microsoft.Automation/automationAccounts/runtimeEnvironments/packages@2024-10-23' = {
   parent: runtime
   name: 'Tuxlet.Maintenance'
@@ -163,6 +193,9 @@ resource modulePackage 'Microsoft.Automation/automationAccounts/runtimeEnvironme
       uri: moduleContentUri
     }
   }
+  dependsOn: [
+    azPackages
+  ]
 }
 
 resource runbook 'Microsoft.Automation/automationAccounts/runbooks@2024-10-23' = {
@@ -286,19 +319,6 @@ resource hourly 'Microsoft.Automation/automationAccounts/schedules@2024-10-23' =
     interval: 1
     startTime: scheduleStartTime
     timeZone: 'UTC'
-  }
-}
-
-resource hourlyJob 'Microsoft.Automation/automationAccounts/jobSchedules@2024-10-23' = {
-  parent: automation
-  name: guid(automation.id, runbook.name, hourly.name)
-  properties: {
-    runbook: {
-      name: runbook.name
-    }
-    schedule: {
-      name: hourly.name
-    }
   }
 }
 

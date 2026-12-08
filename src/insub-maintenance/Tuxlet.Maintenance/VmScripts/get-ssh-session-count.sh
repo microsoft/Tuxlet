@@ -30,10 +30,11 @@ if command -v loginctl >/dev/null 2>&1; then
         case "$id" in
             *[!A-Za-z0-9]*) exit 4 ;;
         esac
-        # A session that ended since it was listed is not an error.
-        info=$(loginctl show-session "$id" -p Service -p TTY 2>/dev/null) || continue
+        # A disappearing or unreadable session cannot prove that rebooting is safe.
+        info=$(loginctl show-session "$id" -p Service -p TTY 2>/dev/null) || exit 4
         service=$(printf '%s\n' "$info" | awk -F= '$1 == "Service" { print $2 }') || exit 4
         tty=$(printf '%s\n' "$info" | awk -F= '$1 == "TTY" { print $2 }') || exit 4
+        [ -n "$service" ] || exit 4
         [ "$service" = "sshd" ] || continue
         case "$tty" in
             pts/*) ;;

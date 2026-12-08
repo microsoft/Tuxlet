@@ -11,7 +11,7 @@ param ownerId string
 
 @description('Originating deployment ID. Written to the tuxlet-deployment tag and the DeploymentId Automation variable; maintained VMs must carry the same tuxlet-deployment tag.')
 @minLength(1)
-@maxLength(40)
+@maxLength(34)
 param deploymentId string
 
 @description('Azure region for the resource group and its resources.')
@@ -23,10 +23,10 @@ param resourceGroupName string = 'rg-tuxlet-maint-${deploymentId}'
 @description('Object IDs of subscription administrators who get standing Storage Table Data Reader on the operator storage account. Support access is time-bound and granted out of band (FR-016).')
 param adminPrincipalIds string[] = []
 
-@description('HTTPS URI of the Tuxlet.Maintenance module .zip package.')
+@description('Immutable, Automation-reachable HTTPS URI of the ZIP produced by New-MaintenancePackage.ps1.')
 param moduleContentUri string
 
-@description('HTTPS URI of runbooks/Start-TuxletMaintenance.ps1.')
+@description('Immutable HTTPS URI of runbooks/Start-TuxletMaintenance.ps1 (commit SHA or versioned release, never a branch URL).')
 param runbookContentUri string
 
 @description('Public GitHub owner/repo that publishes maintenance plans (Automation variable PlanRepo).')
@@ -50,11 +50,14 @@ param tagDeploymentName string = ''
 @description('Optional override for the provisioning setup-state tag name (Automation variable TagSetupState). Empty means the module default.')
 param tagSetupStateName string = ''
 
-@description('Az package version for the PowerShell 7.4 runtime environment.')
+@description('Base Az bundle for PowerShell 7.4. The runtime explicitly imports the tested Accounts, Compute, ResourceGraph and Resources versions over this base.')
 param azPackageVersion string = '12.3.0'
 
 @description('First run of the hourly schedule. Automation requires it to be at least 5 minutes in the future.')
-param scheduleStartTime string = dateTimeAdd(utcNow('u'), 'PT1H')
+param scheduleStartTime string = dateTimeAdd(utcNow('yyyy-MM-ddTHH:mm:ssZ'), 'PT1H')
+
+@description('Attach the hourly schedule to the runbook. Leave false until imports, RBAC and a manual tick pass. False does not remove an existing attachment on incremental redeployment.')
+param scheduleEnabled bool = false
 
 var tags = {
   'tuxlet-owner': ownerId
@@ -181,6 +184,20 @@ resource operatorAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01'
     principalType: 'ServicePrincipal'
     description: 'Tuxlet in-sub maintenance operator (${deploymentId}).'
   }
+}
+
+// Attach the schedule only after package imports, settings and all role assignments exist.
+// RBAC propagation still needs to be verified during the authorized integration trial.
+module schedule 'modules/schedule.bicep' = if (scheduleEnabled) {
+  name: 'tuxlet-maint-schedule-${deploymentId}'
+  scope: rg
+  params: {
+    automationAccountName: operator.outputs.automationAccountName
+    subscriptionId: subscription().subscriptionId
+  }
+  dependsOn: [
+    operatorAssignment
+  ]
 }
 
 output resourceGroupName string = rg.name

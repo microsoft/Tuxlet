@@ -1,4 +1,9 @@
-# Speedrun experiment notes (not for merge)
+# Speedrun experiment record
+
+This is the historical record of the 2026-11-25 experiment, not current deployment guidance.
+On 2026-12-08 the requesting human authorized its technology choices for main and an
+[initial integration trial](../../src/insub-maintenance/INTEGRATION-TRIAL.md).
+The experiment-only restrictions and gate results below describe the original run.
 
 Branch `exp/m1-insub-speedrun`, forked from tag `insub-spec-clean` (`921d549`). This branch tests
 how far the Spec Kit flow can carry the M1 In-sub maintenance operator toward implementation.

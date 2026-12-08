@@ -3,10 +3,12 @@
 .SYNOPSIS
     Runs the Tuxlet.Maintenance Unit, Contract and Scenario Pester suites.
 .DESCRIPTION
-    Exits 1 if any test, block or container fails, otherwise 0.
+    Exits 1 if any test, block or container fails. RequireAllTests also rejects skipped tests.
 #>
 [CmdletBinding()]
-param()
+param(
+    [switch]$RequireAllTests
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -27,7 +29,7 @@ $configuration.Output.Verbosity = 'Detailed'
 $result = Invoke-Pester -Configuration $configuration
 
 $failed = $result.FailedCount + $result.FailedBlocksCount + $result.FailedContainersCount
-if ($failed -gt 0) {
+if ($failed -gt 0 -or $result.TotalCount -eq 0 -or ($RequireAllTests -and $result.SkippedCount -gt 0)) {
     exit 1
 }
 exit 0

@@ -4,10 +4,12 @@
 
 **Input**: Feature specification from `specs/001-insub-maintenance-operator/spec.md`
 
-> **Experiment plan.** This plan is part of the Spec Kit speedrun on `exp/m1-insub-speedrun`.
-> The technology choices below are *experiment assumptions* recorded in
-> [speedrun-notes.md](speedrun-notes.md). They stand in for the open maintenance operator design
-> decision (M1 §7) and are not accepted decisions.
+> **Initial integration trial.** The requesting human authorized these technology choices for
+> main on 2026-12-08; see the [recorded review](spec.md) and
+> [trial boundaries](../../src/insub-maintenance/INTEGRATION-TRIAL.md). This plan originated in
+> the [speedrun experiment](speedrun-notes.md). Its original gate analysis below is historical:
+> the trial permits the unattended PowerShell operator outside the future CLI/shared core,
+> but does not claim full M1 acceptance or successful live validation.
 
 ## Summary
 
@@ -22,7 +24,7 @@ The service acts only on eligible VMs and never changes kernel packages. It hold
 an interactive SSH session is open. It records one honest, audited result per VM in the hosting
 subscription.
 
-**Technical approach (experiment):**
+**Technical approach:**
 
 - **Runbook.** A PowerShell 7.4 runbook in Azure Automation runs every hour under a
   user-assigned managed identity. It decides on each tick whether a run is due inside the
@@ -36,13 +38,12 @@ subscription.
   `Restart-AzVM`.
 - **Records.** State and audit records live in Azure Table storage in the hosting subscription.
   Deterministic keys make retries and restarts idempotent.
-- **Infrastructure.** Bicep templates are built and linted locally and never deployed in this
-  experiment.
+- **Infrastructure.** Bicep templates deploy the operator and its supporting resources, not VMs.
+  Running a deployment requires separate authorization.
 
 ## Technical Context
 
-**Language/Version**: PowerShell 7.4 (Azure Automation PowerShell 7.4 runtime). *Experiment
-assumption.*
+**Language/Version**: PowerShell 7.4 (Azure Automation PowerShell 7.4 runtime).
 
 **Primary Dependencies**:
 
@@ -67,7 +68,8 @@ for infrastructure. Controlled live runs (constitution IX) are defined in
 [quickstart.md](quickstart.md) but not run in this experiment.
 
 **Target Platform**: Azure Automation cloud jobs (PowerShell 7.4) in the hosting subscription.
-The VMs under maintenance are Ubuntu 22.04/24.04 (verified path). Azure Linux 3 is unverified
+The initial VM targets are Ubuntu 22.04/24.04; their Azure behavior remains unverified.
+Azure Linux 3 is unverified
 (R14).
 
 **Project Type**: A background service, made of a scheduled runbook, a PowerShell module and
@@ -92,7 +94,9 @@ the job at its 3-hour fair-share limit (R10).
 - One maintenance action: periodic Linux patching.
 - One plan pin per subscription.
 
-**Unknowns**: All are resolved in [research.md](research.md). There are no remaining NEEDS
+**Unknowns**: Research choices are recorded in [research.md](research.md); the
+[integration-trial procedure](../../src/insub-maintenance/INTEGRATION-TRIAL.md) lists unresolved
+recovery and live-integration risks. There are no remaining NEEDS
 CLARIFICATION items.
 
 ## Constitution Check

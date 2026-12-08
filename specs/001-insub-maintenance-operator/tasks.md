@@ -4,6 +4,11 @@ description: "Task list for the M1 In-sub maintenance operator (speedrun experim
 
 # Tasks: In-sub Maintenance Operator (Milestone 1)
 
+**Status note (2026-12-08)**: Checked tasks record the original implementation work, not
+successful Azure validation or M1 acceptance. The human-authorized next step is the
+[initial integration trial](../../src/insub-maintenance/INTEGRATION-TRIAL.md); remaining
+recovery limitations are recorded there rather than silently treated as completed behavior.
+
 **Input**: Design documents from `specs/001-insub-maintenance-operator/`. They are
 [plan.md](plan.md), [spec.md](spec.md), [research.md](research.md),
 [data-model.md](data-model.md), [contracts/](contracts/) and [quickstart.md](quickstart.md).

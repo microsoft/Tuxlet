@@ -1,9 +1,9 @@
 # Tuxlet in-sub maintenance operator
 
-> [!WARNING]
-> **Experiment branch; not an accepted design.** This code was written on an experiment
-> branch to test the spec workflow. It has not been reviewed or approved, and it has not run
-> against Azure. Do not deploy it.
+> [!IMPORTANT]
+> **Initial integration trial, not production-ready.** The technology choices are authorized
+> for main and a controlled trial; successful operation against Azure and full M1 acceptance
+> remain unproven. Start with the [integration-trial procedure](INTEGRATION-TRIAL.md).
 
 The operator runs in a hosting subscription as an Azure Automation runbook. Each hourly tick
 trusts a maintenance plan pinned to a Git tag, decides whether a maintenance window is due,
@@ -13,6 +13,9 @@ writes an audit record for each run and each VM to Table storage.
 - What it must do: [spec](../../specs/001-insub-maintenance-operator/spec.md)
 - How it is built: [plan](../../specs/001-insub-maintenance-operator/plan.md)
 - How to validate it: [quickstart](../../specs/001-insub-maintenance-operator/quickstart.md)
+
+The operator deploys only its own supporting infrastructure. It never creates the VMs it
+maintains; VM creation belongs to the Tuxlet CLI, which is not implemented in this checkout.
 
 ## Layout
 
@@ -34,13 +37,17 @@ writes an audit record for each run and each VM to Table storage.
 
 ## Run the tests
 
-You need PowerShell 7.4 or later and Pester 5.2 or later. No Azure access is used.
+You need PowerShell 7.4 or later and Pester 5.2 or later. No Azure access is used. A complete
+merge check also needs Bash, Bicep, Az.Accounts 5.5.3 or later, and Az.Compute 11.9.0.
+The Az modules are used to verify real cmdlet signatures, not to authenticate.
 
 ```powershell
-pwsh -NoProfile -File src/insub-maintenance/tests/Invoke-Tests.ps1
+pwsh -NoProfile -File src/insub-maintenance/tests/Invoke-Tests.ps1 -RequireAllTests
 ```
 
-The script exits 1 if any test fails. To lint:
+The script exits 1 if any test fails or is skipped. Omit `-RequireAllTests` for a partial
+developer run that reports unavailable optional tools as skips. CI uses PowerShell 7.4 and
+requires every check to run. To lint:
 
 ```powershell
 Invoke-ScriptAnalyzer -Path src/insub-maintenance -Recurse -Settings src/insub-maintenance/PSScriptAnalyzerSettings.psd1

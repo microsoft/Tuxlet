@@ -27,6 +27,7 @@ BeforeAll {
         }
         $candidates = @(
             if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs\Bicep CLI\bicep.exe' }
+            if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\bicep.exe' }
             if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Bicep CLI\bicep.exe' }
             Join-Path $HOME '.azure\bin\bicep.exe'
             Join-Path $HOME '.azure/bin/bicep'
@@ -128,6 +129,37 @@ BeforeAll {
         $script:resources = @(Get-TemplateResource -Template $script:template -Context $rootContext)
         $script:roleDefinitions = @($script:resources | Where-Object { $_.Resource.type -eq 'Microsoft.Authorization/roleDefinitions' })
         $script:roleAssignments = @($script:resources | Where-Object { $_.Resource.type -eq 'Microsoft.Authorization/roleAssignments' })
+    }
+}
+
+Describe 'Automation module packaging' {
+    It 'produces byte-identical complete module archives with the required top-level folder' {
+        $builder = Join-Path $script:root 'infra\New-MaintenancePackage.ps1'
+        $scratch = Join-Path $script:root ".package-validation-$([guid]::NewGuid().ToString('N'))"
+        $null = New-Item -ItemType Directory -Path $scratch
+        try {
+            $first = & $builder -OutputPath (Join-Path $scratch 'first.zip')
+            $second = & $builder -OutputPath (Join-Path $scratch 'second.zip')
+            $first.Hash | Should -BeExactly $second.Hash
+
+            $zip = [IO.Compression.ZipFile]::OpenRead($first.Path)
+            try {
+                $names = @($zip.Entries.FullName)
+                $names | Should -Contain 'Tuxlet.Maintenance/Tuxlet.Maintenance.psd1'
+                $names | Should -Contain 'Tuxlet.Maintenance/Tuxlet.Maintenance.psm1'
+                $source = Join-Path $script:root 'Tuxlet.Maintenance'
+                $expected = @(Get-ChildItem -LiteralPath $source -Recurse -File | ForEach-Object {
+                    'Tuxlet.Maintenance/' + [IO.Path]::GetRelativePath($source, $_.FullName).Replace('\', '/')
+                } | Sort-Object)
+                @($names | Sort-Object) | Should -Be $expected
+            }
+            finally {
+                $zip.Dispose()
+            }
+        }
+        finally {
+            Remove-Item -LiteralPath $scratch -Recurse -Force
+        }
     }
 }
 
@@ -306,15 +338,30 @@ Describe 'Infrastructure (quickstart A4)' {
         $runtime.Count | Should -Be 1
         $runtime[0].properties.runtime.language | Should -BeExactly 'PowerShell'
         $runtime[0].properties.runtime.version | Should -BeExactly '7.4'
+        $azVersion = Resolve-TemplateValue -Value $runtime[0].properties.defaultPackages.Az -Context ($script:resources |
+                Where-Object { $_.Resource.type -eq 'Microsoft.Automation/automationAccounts/runtimeEnvironments' }).Context
+        $azVersion | Should -BeExactly "[parameters('azPackageVersion')]"
+        $script:template.parameters.azPackageVersion.defaultValue | Should -BeExactly '12.3.0'
 
         $runbook = @(& $byType 'Microsoft.Automation/automationAccounts/runbooks')
         $runbook.Count | Should -Be 1
         $runbook[0].properties.runtimeEnvironment | Should -BeExactly 'tuxlet-powershell-7-4'
         $runbook[0].properties.publishContentLink.uri | Should -BeExactly "[parameters('runbookContentUri')]"
         $packages = @(& $byType 'Microsoft.Automation/automationAccounts/runtimeEnvironments/packages')
-        $packages.Count | Should -Be 1
-        $packages[0].name | Should -Match "'Tuxlet\.Maintenance'\)\]$"
-        $packages[0].properties.contentLink.uri | Should -BeExactly "[parameters('moduleContentUri')]"
+        $customModule = @($packages | Where-Object { $_.name -match "'Tuxlet\.Maintenance'\)\]$" })
+        $customModule.Count | Should -Be 1
+        $customModule[0].properties.contentLink.uri | Should -BeExactly "[parameters('moduleContentUri')]"
+        $customModule[0].dependsOn | Should -Contain 'azPackages'
+        $accountsPackage = @($packages | Where-Object { $_.name -match "'Az\.Accounts'\)\]$" })
+        $accountsPackage.Count | Should -Be 1
+        $accountsPackage[0].properties.contentLink.uri | Should -BeExactly 'https://www.powershellgallery.com/api/v2/package/Az.Accounts/5.5.3'
+        $dependencies = @($packages | Where-Object { $_.copy.name -eq 'azPackages' })
+        $dependencies.Count | Should -Be 1
+        $dependencies[0].dependsOn | Should -Contain 'azAccountsPackage'
+        $dependencyContext = ($script:resources | Where-Object { $_.Resource -eq $dependencies[0] }).Context
+        $pins = $dependencyContext.Template.variables.azDependencies
+        @($pins.name) | Should -Be @('Az.Compute', 'Az.ResourceGraph', 'Az.Resources')
+        @($pins.version) | Should -Be @('11.9.0', '1.3.0', '10.2.0')
 
         $schedule = @(& $byType 'Microsoft.Automation/automationAccounts/schedules')
         $schedule.Count | Should -Be 1
@@ -323,6 +370,9 @@ Describe 'Infrastructure (quickstart A4)' {
         $jobs = @(& $byType 'Microsoft.Automation/automationAccounts/jobSchedules')
         $jobs.Count | Should -Be 1
         $jobs[0].properties.runbook.name | Should -BeExactly 'Start-TuxletMaintenance'
+        $job = $script:resources | Where-Object { $_.Resource.type -eq 'Microsoft.Automation/automationAccounts/jobSchedules' }
+        Resolve-TemplateValue -Value $jobs[0].properties.parameters.SubscriptionId -Context $job.Context |
+            Should -BeExactly '[subscription().subscriptionId]'
         $schedule[0].name | Should -Match ([regex]::Escape("'$($jobs[0].properties.schedule.name)')]"))
 
         $account = @(& $byType 'Microsoft.Automation/automationAccounts')
@@ -331,6 +381,17 @@ Describe 'Infrastructure (quickstart A4)' {
         $identity = @(& $byType 'Microsoft.ManagedIdentity/userAssignedIdentities')
         $identity.Count | Should -Be 1
         $identity[0].name | Should -BeExactly 'tuxlet-maint-operator'
+    }
+
+    It 'activates the schedule only after operator imports, settings and role assignments complete' {
+        Skip-WithoutBicep
+        $job = $script:resources | Where-Object { $_.Resource.type -eq 'Microsoft.Automation/automationAccounts/jobSchedules' }
+        $job.Context.Deployment.dependsOn | Should -Contain 'operatorAssignment'
+        $job.Context.Deployment.dependsOn | Should -Contain 'operator'
+        $job.Context.Deployment.condition | Should -BeExactly "[parameters('scheduleEnabled')]"
+        $script:template.parameters.scheduleEnabled.defaultValue | Should -BeFalse -Because 'initial deployment must not attach the hourly job before integration checks'
+        $job.Context.Deployment | Should -Not -BeNullOrEmpty
+        $job.Context.Parent.Deployment | Should -BeNullOrEmpty -Because 'schedule activation is ordered at subscription scope'
     }
 
     It 'ships a parameters example with placeholders only and every required parameter' {

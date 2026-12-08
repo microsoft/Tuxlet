@@ -144,6 +144,8 @@ Describe 'get-ssh-session-count.sh' {
     It 'prints nothing and exits non-zero when <Mode>' -TestCases @(
         @{ Mode = 'who-fails' }
         @{ Mode = 'loginctl-fails' }
+        @{ Mode = 'loginctl-show-fails' }
+        @{ Mode = 'loginctl-malformed' }
     ) {
         $result = Invoke-SessionScript $Mode
         if ($null -eq $result) { return }

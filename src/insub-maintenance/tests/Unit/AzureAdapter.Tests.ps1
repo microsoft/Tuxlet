@@ -1,5 +1,9 @@
 BeforeDiscovery {
     $script:azComputeInstalled = $null -ne (Get-Module -ListAvailable -Name Az.Compute)
+    if ($script:azComputeInstalled) {
+        Import-Module Az.Accounts -MinimumVersion 5.5.3 -ErrorAction Stop
+        Import-Module Az.Compute -ErrorAction Stop
+    }
 }
 
 BeforeAll {
@@ -9,7 +13,8 @@ BeforeAll {
     # installed. Each declares the parameters the adapter uses so Mock can bind them.
     $script:stubs = @{
         'Get-AzContext'              = 'param()'
-        'Connect-AzAccount'          = 'param([switch]$Identity, [string]$AccountId)'
+        'Connect-AzAccount'          = 'param([switch]$Identity, [string]$AccountId, [string]$Subscription, [string]$Scope)'
+        'Disable-AzContextAutosave'  = 'param([string]$Scope)'
         'Get-AzAccessToken'          = 'param([string]$ResourceUrl, [switch]$AsSecureString)'
         'Get-AzTag'                  = 'param([string]$ResourceId)'
         'Search-AzGraph'             = 'param([string]$Query, [string[]]$Subscription, [int]$First, [string]$SkipToken)'
@@ -30,6 +35,8 @@ BeforeAll {
     function script:New-TestAdapter {
         Mock -ModuleName Tuxlet.Maintenance Import-AzureAdapterModule { }
         Mock -ModuleName Tuxlet.Maintenance Get-AzContext { [pscustomobject]@{ Account = 'managed-identity' } }
+        Mock -ModuleName Tuxlet.Maintenance Disable-AzContextAutosave { }
+        Mock -ModuleName Tuxlet.Maintenance Connect-AzAccount { }
         Mock -ModuleName Tuxlet.Maintenance Get-AzAccessToken {
             [pscustomobject]@{ Token = ([System.Net.NetworkCredential]::new('', $script:secret).SecurePassword) }
         }
@@ -64,14 +71,18 @@ Describe 'New-AzureAdapter' {
         (Get-Command -Module Tuxlet.Maintenance -Name New-AzureAdapter).Name | Should -Be 'New-AzureAdapter'
     }
 
-    It 'connects with the operator identity only when there is no Az context' {
+    It 'selects the operator identity and subscription despite a pre-existing context' {
         Mock -ModuleName Tuxlet.Maintenance Import-AzureAdapterModule { }
-        Mock -ModuleName Tuxlet.Maintenance Get-AzContext { $null }
+        Mock -ModuleName Tuxlet.Maintenance Get-AzContext { [pscustomobject]@{ Account = 'unrelated-user' } }
+        Mock -ModuleName Tuxlet.Maintenance Disable-AzContextAutosave { }
         Mock -ModuleName Tuxlet.Maintenance Connect-AzAccount { }
 
         $null = InModuleScope Tuxlet.Maintenance { New-AzureAdapter -SubscriptionId '00000000-0000-0000-0000-000000000000' -TableEndpoint 'https://example.table.core.windows.net' -OperatorClientId 'client-1' }
 
-        Should -Invoke -ModuleName Tuxlet.Maintenance Connect-AzAccount -Times 1 -Exactly -ParameterFilter { $Identity -and $AccountId -eq 'client-1' }
+        Should -Invoke -ModuleName Tuxlet.Maintenance Disable-AzContextAutosave -Times 1 -Exactly -ParameterFilter { $Scope -eq 'Process' }
+        Should -Invoke -ModuleName Tuxlet.Maintenance Connect-AzAccount -Times 1 -Exactly -ParameterFilter {
+            $Identity -and $AccountId -eq 'client-1' -and $Subscription -eq '00000000-0000-0000-0000-000000000000' -and $Scope -eq 'Process'
+        }
     }
 
     It 'reads the principal ID from the token without returning the token' {

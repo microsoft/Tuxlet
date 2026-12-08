@@ -11,11 +11,15 @@
     Writes one summary line and never writes a token. Throws when the plan is rejected or
     unavailable, so the Automation job shows Failed.
 
-    The subscription is the operator identity's Az context after sign-in; the identity is
-    scoped to the one subscription it maintains.
+    SubscriptionId is supplied by the deployed schedule (or by the administrator for a
+    manual job). Never infer it from an Automation sandbox's inherited/default Az context.
 #>
 [CmdletBinding()]
-param()
+param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')]
+    [string]$SubscriptionId
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -32,11 +36,11 @@ function Get-OptionalAutomationVariable {
 
 $operatorClientId = Get-AutomationVariable -Name 'OperatorClientId'
 $null = Disable-AzContextAutosave -Scope Process
-$null = Connect-AzAccount -Identity -AccountId $operatorClientId
+$null = Connect-AzAccount -Identity -AccountId $operatorClientId -Subscription $SubscriptionId -Scope Process
+$context = Set-AzContext -SubscriptionId $SubscriptionId -Scope Process
 
-$subscriptionId = [string](Get-AzContext).Subscription.Id
-if (-not $subscriptionId) {
-    throw 'The operator identity has no subscription in its Az context.'
+if ([string]$context.Subscription.Id -ne $SubscriptionId) {
+    throw 'The operator identity context does not match the requested hosting subscription.'
 }
 
 $config = @{

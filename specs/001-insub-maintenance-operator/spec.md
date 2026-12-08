@@ -4,7 +4,16 @@
 
 **Created**: 2026-11-24
 
-**Status**: Draft
+**Status**: Initial integration trial authorized; full M1 acceptance pending
+
+**Human review (2026-12-08)**: In Copilot cleanup session
+`00a8cb38-eb82-4342-9696-46773522b0f9`, the requesting human confirmed "these are the choices
+for main": PowerShell 7.4, Azure Automation with a user-assigned managed identity, on-demand
+Update Manager patching, controlled restarts after an SSH-session check, Git-tag-plus-digest
+plan trust, and Bicep. They authorized the full patch-and-reboot path on disposable,
+CLI-created VMs, with a fixed plan/window and inspection after interrupted or hung jobs.
+This records trial scope, not approval of every requirement or proof of the success criteria.
+See the [integration-trial procedure](../../src/insub-maintenance/INTEGRATION-TRIAL.md).
 
 **Input**: User description: "M1 In-sub Service: a maintenance operator in the hosting
 subscription. It runs one scheduled maintenance action, proposed as periodic Linux patching,
@@ -518,9 +527,10 @@ identity and permissions; the operating record.
 These decisions are owned by humans. The plan phase records options and evidence; it does not
 make the decisions.
 
-- **Maintenance operator design** (M1 §7): where the service runs, what triggers it, how updates
-  are applied and how plans are trusted. This feature depends on it, and it is decided together
-  with the setup-state decision.
+- **Maintenance operator design** (M1 §7): the 2026-12-08 human review authorizes the
+  PowerShell/Automation, Update Manager, controlled-restart and tag-plus-digest choices for
+  main and the initial integration trial. Integration with the eventual setup-state design
+  remains open; this trial does not decide the durable setup architecture.
 - **Setup-state decision** (M1 §7): needed to determine "setup finished" for eligibility, and to
   avoid collisions between setup and maintenance.
 - **Permission and resource layout** (M1 §6.1, §7): defines the operator identity's allowed and
@@ -533,8 +543,8 @@ make the decisions.
 **Source conflicts surfaced for human resolution** (not resolved here):
 
 - Architecture §8 lists plan signing as an open question. M1 §6.5 requires rejecting untrusted
-  plans. This spec requires integrity verification against a pin (FR-004) and leaves the
-  mechanism to the operator design decision.
+  plans. The 2026-12-08 trial review authorizes tag-plus-digest verification for this scope;
+  the publisher-compromise mitigation gap remains documented above.
 - Architecture §2.5 and §4.1 describe exporting agreed fleet-health signals to a central
   workspace. M1 §6.6 and the constitution keep diagnostics local by default. This spec requires
   local storage only.

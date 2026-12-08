@@ -4,17 +4,25 @@ This guide shows how to prove the feature works. Field contracts are in [contrac
 entities and state machines are in [data-model.md](data-model.md). Paths are relative to the
 repository root.
 
-## Part A: Local validation (experiment scope; no Azure)
+For the first deployment, follow the narrower
+[initial integration-trial procedure](../../src/insub-maintenance/INTEGRATION-TRIAL.md).
+Part B below describes the broader M1 acceptance work, not a prerequisite for merging the
+trial implementation.
+
+## Part A: Local validation (no Azure)
 
 ### Prerequisites
 
 - PowerShell 7.4 or later (`pwsh`).
 - Pester 5.2 or later: `Install-Module Pester -MinimumVersion 5.2 -Scope CurrentUser`.
 - PSScriptAnalyzer: `Install-Module PSScriptAnalyzer -Scope CurrentUser`.
-- Bicep CLI, standalone: `winget install Microsoft.Bicep`. `az bicep` is broken on the driver
-  machine (research R16).
+- Bicep CLI 0.49.2, standalone and on PATH.
+- Bash, with `awk`, for executing the VM-side script tests.
+- For the real cmdlet signature check: Az.Accounts 5.5.3 or later and Az.Compute 11.9.0.
 
-The Az modules are **not** needed for local tests, because the tests use the fake adapter.
+The Az modules do not authenticate or contact Azure during local tests. Without Az.Compute
+or Bicep, some tests are skipped; a missing Bash also skips shell execution tests.
+The merge check rejects skips.
 
 ### A1. Contracts and samples
 
@@ -33,7 +41,7 @@ pwsh -NoProfile -Command "Invoke-Pester -Path src/insub-maintenance/tests/Contra
 ### A2. Unit and scenario tests
 
 ```powershell
-pwsh -NoProfile -Command "Invoke-Pester -Path src/insub-maintenance/tests -Output Detailed"
+pwsh -NoProfile -File src/insub-maintenance/tests/Invoke-Tests.ps1 -RequireAllTests
 ```
 
 **Expected**: everything passes. The scenario suites map to the spec as follows.
@@ -73,7 +81,7 @@ bicep lint src/insub-maintenance/infra/main.bicep
 - The template creates no public IP or network resources.
 - The custom role's actions match [operator-role.md](contracts/operator-role.md) exactly.
 
-## Part B: Controlled live runs (M1 gate; NOT run in this experiment)
+## Part B: Controlled live runs (M1 gate; not yet demonstrated)
 
 These need separate authorization to deploy into the platform-owned test subscription
 (constitution IX). Until they run, SC-001–SC-004, SC-006, SC-009 and SC-010 are **unproven**.
@@ -95,13 +103,16 @@ These need separate authorization to deploy into the platform-owned test subscri
      `sessionState=open`. S1–S6 are skipped with their reasons, and their snapshots are
      unchanged. `uname -r` and the kernel package list are unchanged on every VM.
      `kernelUpdatesWithheld` is at least 0 and matches the harness count.
-2. **Held reboot completes (SC-004).** Close E4's session and trigger the next tick.
+2. **Held reboot completes (SC-004).** Close E4's session and wait for the next maintenance
+   window. Another tick in the completed run's window is deliberately a no-op.
    - **Expected**: E4 reboots exactly once (boot time changes once) and is `succeeded` with
      `rebootStatus=rebooted`.
 3. **Tampered plan (SC-003).** Move the tag to a commit whose plan bytes differ from the index.
    - **Expected**: the run is `rejected` with `trustResult=untrusted`, there are zero VM
      changes, and the health row shows `planTrustStatus=untrusted`.
-4. **Unavailable plan (SC-003).** Point `PlanRepo` to a nonexistent repo.
+4. **Unavailable plan (SC-003).** Observe a controlled network failure or HTTP 429/5xx from
+   the plan endpoint in an authorized test environment. A nonexistent repository may return
+   HTTP 404, which is rejected as untrusted, not unavailable; it does not prove this case.
    - **Expected**: the run is `unavailable` with zero VM changes, distinct from untrusted.
 5. **Forced restart (SC-006).** Stop the Automation job during E2's install, then let the next
    tick resume.

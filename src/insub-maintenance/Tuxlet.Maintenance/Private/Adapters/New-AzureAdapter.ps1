@@ -6,7 +6,8 @@ function Import-AzureAdapterModule {
     [CmdletBinding()]
     param()
 
-    Import-Module -Name Az.Accounts, Az.Compute, Az.ResourceGraph, Az.Resources -ErrorAction Stop -Verbose:$false
+    Import-Module -Name Az.Accounts -MinimumVersion 5.5.3 -ErrorAction Stop -Verbose:$false
+    Import-Module -Name Az.Compute, Az.ResourceGraph, Az.Resources -ErrorAction Stop -Verbose:$false
 }
 
 function Get-AzurePlainToken {
@@ -151,7 +152,8 @@ function New-AzureAdapter {
         Creates the production maintenance adapter backed by Azure (research R2, R3, R6, R7).
     .DESCRIPTION
         Exported so the runbook's -AdapterFactory can name it (tasks.md T028). Connects with the
-        operator managed identity only when the session has no Az context. Tokens are fetched per
+        operator managed identity and selects the configured subscription, even if a previous
+        job left an Az context in the sandbox. Tokens are fetched per
         request and never stored on the adapter or written to any stream.
     .PARAMETER SubscriptionId
         The subscription this deployment maintains.
@@ -160,7 +162,7 @@ function New-AzureAdapter {
     .PARAMETER OperatorClientId
         The client ID of the operator user-assigned managed identity.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory adapter; connects only when no Az context exists.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an unattended operator adapter using its configured managed identity.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -177,10 +179,8 @@ function New-AzureAdapter {
     )
 
     Import-AzureAdapterModule
-    $context = Get-AzContext
-    if ($null -eq $context -or $null -eq $context.Account) {
-        $null = Connect-AzAccount -Identity -AccountId $OperatorClientId -ErrorAction Stop
-    }
+    $null = Disable-AzContextAutosave -Scope Process -ErrorAction Stop
+    $null = Connect-AzAccount -Identity -AccountId $OperatorClientId -Subscription $SubscriptionId -Scope Process -ErrorAction Stop
 
     $adapter = [pscustomobject]@{
         PSTypeName     = 'Tuxlet.Maintenance.AzureAdapter'
