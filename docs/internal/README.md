@@ -8,6 +8,8 @@ Project guidance:
 
 - [Work tracking](work-tracking.md): proposed division of planning between
   Azure DevOps and GitHub.
+- [Customer requirement coverage](roadmap/customer-requirement-coverage.md):
+  proposed milestone scope and acceptance gates.
 
 Record durable architectural choices in [docs/adr](../adr/README.md).
 AI-maintained, human-reviewed behavioral contracts live in
