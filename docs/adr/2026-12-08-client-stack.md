@@ -14,7 +14,6 @@ We need to decide what languages we will use to implement the Tuxlet clients.
 - Typesafe tooling
 - Readily compiled crossplatform
 - Large userbase
-- 
 
 ## Considered Options (for the initial set of clients)
 
