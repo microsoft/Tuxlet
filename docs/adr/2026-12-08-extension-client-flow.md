@@ -8,26 +8,20 @@ contact: dieterbrehm
 
 ## Context and Problem Statement
 
-Should the VSCode extension for tuxlet depend on the CLI, or operate independently, utilizing a core library for operations. It could use shel
+Should the VSCode extension for tuxlet depend on the CLI, or operate independently, utilizing a core library for operations.
 
 ## Decision Drivers
 
 - delivery method of VSCode extension
 - managing drift between CLI and VSCode extension
+- cross-platform implementation and handling of cli binary
 
 ## Considered Options
 
-- CLI Tool
-- VSCode extension
-- Website
-- Github Copilot App
-- Copilot Plugin
+- VSCode works independently from CLI
+- VSCode and CLI both depend on a core library
+- VSCode calls CLI via shell.
 
 ## Decision Outcome
 
-The initial tuxlet clients will be:
-
-- A CLI tool
-- A VSCode Extension
-
-Which will be delivered to Windows, Linux, and MacOS in parallel. This decision was driven largely by mirroring our existing tooling in the old service. It also offers a flexible balance between agentic-ready tooling and a UI that users are already familiar with in the VSCode framework. Our users are split between OS's, and previously users have developed their own clients to bring tuxlet functionality (from the old service) into MacOS, for example.
+We will begin with the approach of the extension calling the CLI, for simplicity, and for ease of version management and implementation drift preventation. It also keeps us out of our issue with the old service, where users have one client, but not the other, usually where they have a VSCode extension but not the CLI. We can choose later whether to bundle the cli with the extension or not. To ease the connection between the CLI and the extension, the CLI will support `json`/`jsonl` formats for operations to make parsing them easy.
