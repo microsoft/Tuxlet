@@ -1,6 +1,7 @@
 ---
 status: proposed
 date: 2026-11-03
+contact: dieterbrehm
 ---
 
 # CLI Commands
@@ -14,7 +15,7 @@ as such, the CLI needs to be easily usable for direct-cli usage and by the exten
 
 ## Decision Drivers
 
-- VSCode compatibility (plain text / pipable output)
+- VSCode compatibility (plain text / pipable output via JSON format)
 - easy to navigation/discoverability
 
 ## Considered Options
@@ -29,5 +30,3 @@ as such, the CLI needs to be easily usable for direct-cli usage and by the exten
 | Connectivity | `connect`, `connect --prepare`, `connect --editor vscode`, `connections list/show/close`, `ssh` , `rdp`, `yubikey` | Support terminal SSH, preparation-only results, forwarding yubikeys, optional VS Code launch, and shared connection lifetime. |
 | Recovery/progress | `operations list/show/resume` | Inspect and reconcile interrupted local workflows against Azure. |
 | Service notices | `notices list` | Show applicable outage, maintenance, and announcement notices, including source freshness. |
-
-## Decision Outcome
