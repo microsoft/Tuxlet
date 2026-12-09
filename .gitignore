@@ -1,2 +1,5 @@
 # Local deployment settings and test-only configuration.
 /.local/
+
+# Rust build output.
+/target/
