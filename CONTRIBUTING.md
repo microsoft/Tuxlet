@@ -22,3 +22,10 @@ This project is an open-source service for orchestrating Linux developer environ
 ## How to contribute docs and code to Tuxlet
 
 Please make a fork of the repo, and contribute a PR using your fork.
+
+Keep PRs small and independently reviewable where practical. A non-blocking
+reminder appears when a PR exceeds 400 added and deleted lines, excluding
+`Cargo.lock`, `package-lock.json`, `packages.lock.json`, `pnpm-lock.yaml`,
+`yarn.lock`, `go.sum`, and files ending in `.generated.<extension>` or `.g.cs`.
+Tests and documentation count toward the guideline. Larger PRs are welcome
+when splitting them would make the change harder to review.
