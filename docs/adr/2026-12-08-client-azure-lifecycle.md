@@ -7,7 +7,7 @@ date: 2026-12-08
 
 ## Context and Problem Statement
 
-The motivation behind TDC is adding value by making it easy for users to deploy their own virtual machines, using their own subscriptions, resource groups, and quota. To that end, the design of the clients is that they will directly run azure CRUD operations using the REST apis Azure provides and `az` CLI.
+The motivation behind Tuxlet is adding value by making it easy for users to deploy their own virtual machines, using their own subscriptions, resource groups, and quota. To that end, the design of the clients is that they will directly run azure CRUD operations using the REST apis Azure provides and `az` CLI.
 
 One drawback, or at least consideration, of this approach is that a user may cancel the command, close their laptop, run the tooling on a machine that is about to update, etc. Additionally, the user may end up installing the CLI twice by accident, or a updating or bundling error may cause any locally tracked state to collide.
 
