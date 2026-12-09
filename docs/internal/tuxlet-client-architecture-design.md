@@ -130,7 +130,7 @@ Reflecting the scope of the client, we will have the following components:
 - `src/crates/tux` CLI tool - client for managing vms on local machine
 - `src/vscode-extension` Visual Studio Code extension, wrapped on `tux` cli, providing UI for managing vms
 - to be determined administration client, potentially a website, or agentic interface.
-- `src/crates/tuxlet-core` a code library underpinning the CLI.
+- `src/crates/tux/lib.rs` (or similar) a code library underpinning the CLI.
 
 github actions will build and package the 3 products. Depending on if the extension depends on the cli, we will combine pipelines were possible. Each package should use semantic versioning, allowing us to roll back independent packages within a compatible range.
 
