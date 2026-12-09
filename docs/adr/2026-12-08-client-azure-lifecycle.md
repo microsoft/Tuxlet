@@ -33,6 +33,6 @@ What would be a delightful and efficent way to track and recover from closed ses
 
 The proposed solution for initial experimentation/MVP is to begin with only azure-native state management through deployments and run-command statuses. If we find the need to truly track state of operations beyond that, it will be folded into the subscription admin service.
 
-If the client exits after VM provisioning succeeds but before submitting any setup scripts as run-commands, deployment and run-command statuses alone do not identify the pending setup. In that case, everything would show as complete but the user's scripts wouldn't have run. Initial experimentation needs to establish how another client discovers and resumes that work.
+The clients can generate bicep files and use them to bundle resource deployment and Run-Command actions.
 
 The only gap identified with this approach initially is how to handle collisions of deployments. If a user tries to create a VM on one machine, goes to another client and attempts to create it again, with identical details, azure will replace the old deploy with the new one. To overcome that, we can name the azure deployment after the vm name, allowing the client to query for existing deployments.
