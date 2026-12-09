@@ -118,12 +118,9 @@ and deployment details, Remote SSH entry points, lifecycle actions, and a full V
 - Adheres and surfaces any team/org-level admin policies if they exist
 - Should be open source ready, not utilizing proprietary or internal tooling which public users would not be able to use. Azure SDKs are acceptable.
 - Tolerant of Azure operation delay and idempotent where possible.
-
-## Non-Goals
-
 - Works without access to central Tuxlet platform where possible, does not require a central API
 - Don't manage pooling, vm maintenance, image building.
-- System should not allow mismitched distribution/usage of extension, CLI, and core. The extension should use a bundled CLI if it is required.
+- System should not allow mismitched distribution/usage of extension, CLI, and core. The extension should use a bundled CLI if it is required, or install it itself.
 
 ## Repo logisitics, technology, and packaging
 
