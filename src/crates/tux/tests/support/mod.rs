@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 use tuxlet_core::azure::{AZ_PATH_ENV, AzCli};
@@ -23,8 +23,22 @@ impl FakeAz {
         Self { dir, expected }
     }
 
+    /// The `tux-fake-az` binary from the `tux-test-fakes` package. Cargo only
+    /// exposes binaries of the package under test, so it is found next to the
+    /// `deps` directory holding this test executable.
     pub fn program() -> PathBuf {
-        PathBuf::from(env!("CARGO_BIN_EXE_tux-fake-az"))
+        let exe = std::env::current_exe().expect("test executable path");
+        let dir = exe
+            .parent()
+            .and_then(Path::parent)
+            .expect("target profile directory");
+        let path = dir.join(format!("tux-fake-az{}", std::env::consts::EXE_SUFFIX));
+        assert!(
+            path.is_file(),
+            "{} not found; run `cargo test --workspace` to build tux-test-fakes",
+            path.display()
+        );
+        path
     }
 
     pub fn envs(&self) -> [(&'static str, PathBuf); 2] {

@@ -41,18 +41,6 @@ fn mismatched_call_fails_naming_expected_and_actual() {
 }
 
 #[test]
-fn call_beyond_script_fails() {
-    let fake = FakeAz::new(json!([]));
-
-    let error = fake.az_cli().account().unwrap_err();
-
-    assert!(
-        matches!(&error, AzError::Failed { stderr, .. } if stderr.contains("unexpected az call")),
-        "{error:?}"
-    );
-}
-
-#[test]
 fn scripted_error_propagates_exit_code_and_message() {
     let fake = FakeAz::new(json!([{
         "args": ACCOUNT_SHOW,

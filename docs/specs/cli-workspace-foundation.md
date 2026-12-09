@@ -57,8 +57,11 @@ spec names.
 The repository root holds one Cargo workspace. The `src/crates/tux` package
 contains both the `tux` executable and the `tuxlet-core` library (Rust name
 `tuxlet_core`), which holds the business logic. The executable depends on the
-library; the library does not depend on the executable's modules. Other code
-under `src/` (such as the extension) is outside the Cargo workspace.
+library; the library does not depend on the executable's modules. Test-only
+executables, such as the fake `az`, live in a separate unpublished
+`src/crates/tux-test-fakes` package, so building, installing, or packaging
+`tux` never includes them. Other code under `src/` (such as the extension) is
+outside the Cargo workspace.
 Workspace-wide package metadata, edition, minimum supported Rust version, and
 lints are declared once.
 
@@ -140,7 +143,8 @@ Origin: [Contributing](../../CONTRIBUTING.md#what-belongs-in-this-repo) and
 
 - [Place the CLI and core library in one Rust workspace](#place-the-cli-and-core-library-in-one-rust-workspace):
   Given a clean checkout, when `cargo metadata` runs, then the `tux` package at
-  `src/crates/tux` has a `tuxlet_core` library target and a `tux` binary target.
+  `src/crates/tux` has a `tuxlet_core` library target and a `tux` binary target,
+  and no test-only binary targets.
   Evidence: CI build step; review of manifests.
 - [Build from a clean checkout with a pinned toolchain](#build-from-a-clean-checkout-with-a-pinned-toolchain):
   Given a clean checkout, when `cargo build --locked --workspace` runs, then it
@@ -158,7 +162,8 @@ Origin: [Contributing](../../CONTRIBUTING.md#what-belongs-in-this-repo) and
   Given a scripted fake, when code makes an unscripted or out-of-order call,
   then the call fails naming the expected and actual arguments; and when a
   script entry is unused at the end, then the test fails.
-  Evidence: contract tests of the fake.
+  Evidence: contract tests of the fake in `src/crates/tux-test-fakes/tests`
+  and of the harness in `src/crates/tux/tests`.
 - [Enforce checks in CI on each selected platform](#enforce-checks-in-ci-on-each-selected-platform):
   Given a pull request with a formatting or lint error, when CI runs, then the
   workflow fails.
@@ -176,6 +181,8 @@ None for this scope. Decisions made in review:
 - Selected platforms: Windows x64, Windows arm64, Linux x64, Linux arm64, and
   macOS arm64.
 - Test double: a fake `az` process double, as in the POC.
+- Test executables: kept out of the `tux` package in a separate unpublished
+  `tux-test-fakes` package (user-directed during PR review, 2026-12-08).
 - Prototype reuse: a fresh workspace, reusing only the POC layout and the
   strict-double pattern.
 

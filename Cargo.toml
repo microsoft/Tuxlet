@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["src/crates/tux"]
+members = ["src/crates/tux", "src/crates/tux-test-fakes"]
 # Demos are independent experiments with their own workspaces.
 exclude = ["demos"]
 

@@ -6,9 +6,10 @@ the spec's Review section).
 
 ## Approach and scope
 
-Create a fresh Cargo workspace at the repository root with one package,
-`src/crates/tux`, holding the `tuxlet_core` library and the `tux` binary. Add a
-minimal `tux version` command, an `az` runner in the library, a test-only fake
+Create a fresh Cargo workspace at the repository root with the `src/crates/tux`
+package, holding the `tuxlet_core` library and the `tux` binary, and an
+unpublished `src/crates/tux-test-fakes` package for the test-only fake `az`.
+Add a minimal `tux version` command, an `az` runner in the library, the fake
 `az` binary, and a GitHub Actions matrix for the five selected platforms. The
 POC is not copied; only its layout and strict-double pattern are reused.
 
@@ -22,7 +23,8 @@ release, and the VS Code extension.
 - Requirements: all requirements in the spec.
 - Labels: `spec-work`.
 - Deliverable and boundaries: root `Cargo.toml` and `Cargo.lock`,
-  `rust-toolchain.toml`, `src/crates/tux` (library, binary, fake `az`, tests),
+  `rust-toolchain.toml`, `src/crates/tux` (library, binary, tests),
+  `src/crates/tux-test-fakes` (fake `az` and its tests),
   `.github/workflows/cli.yml`, and contributor build instructions. No Azure
   operations beyond what the harness tests need.
 - Dependencies: none.
