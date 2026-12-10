@@ -7,6 +7,7 @@ the repository name or proposed features.
 
 ## Design and implementation
 
+- For Rust changes, follow the conventions in [`src/crates/tux/README.md`](../src/crates/tux/README.md).
 - `docs/adr` holds human-owned architectural decisions and their rationale.
 - `docs/internal` holds human-oriented designs, exploration, and informal notes.
 - `docs/specs` holds AI-maintained, human-reviewed behavioral contracts.

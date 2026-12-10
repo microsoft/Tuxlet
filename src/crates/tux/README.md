@@ -6,6 +6,15 @@ binary depends on the library; the library never depends on the binary.
 
 Behavior: [CLI workspace, build checks, and Azure test harness](../../../docs/specs/cli-workspace-foundation.md).
 
+## Rust conventions
+
+- Use named module entry files such as `azure.rs`, with child modules in the
+  matching directory; avoid `azure/mod.rs`.
+- For packages with one executable, use `src/main.rs`. Declare `[[bin]]` when
+  its name differs from the package name.
+- Keep test-only executables in separate, unpublished packages.
+- Run workspace-wide checks so test-support executables are built.
+
 ## Build and test
 
 Run from the repository root. The toolchain is pinned in
