@@ -9,8 +9,8 @@ BeforeDiscovery {
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\..\Tuxlet.Maintenance\Tuxlet.Maintenance.psd1') -Force
 
-    # Global stand-ins shadow the Az cmdlets so the tests neither load Az nor depend on it being
-    # installed. Each declares the parameters the adapter uses so Mock can bind them.
+    # Stand-ins prevent Azure calls. SDK contract checks use Az.Compute only when installed.
+    # Each stand-in declares the parameters the adapter uses so Mock can bind them.
     $script:stubs = @{
         'Get-AzContext'              = 'param()'
         'Connect-AzAccount'          = 'param([switch]$Identity, [string]$AccountId, [string]$Subscription, [string]$Scope)'
@@ -137,7 +137,7 @@ Describe 'AssessPatches' {
             [pscustomobject]@{
                 Status           = 'Succeeded'
                 RebootPending    = $true
-                AvailablePatches = @(
+                Patches          = @(
                     [pscustomobject]@{ Name = 'openssl'; Classifications = @('Security', 'Critical') }
                     [pscustomobject]@{ Name = 'vim'; Classifications = @('Other') }
                 )
@@ -151,6 +151,52 @@ Describe 'AssessPatches' {
         $result['AvailablePatches'].Count | Should -Be 2
         $result['AvailablePatches'][0]['Name'] | Should -Be 'openssl'
         $result['AvailablePatches'][0]['Classification'] | Should -Be @('Security', 'Critical')
+    }
+
+    It 'does not report success when SDK patches remain after <Case>' -Skip:(-not $azComputeInstalled) -TestCases @(
+        @{ Case = 'an installation error'; InstallFails = $true; ExpectedStage = 'install' }
+        @{ Case = 'a successful installation response'; InstallFails = $false; ExpectedStage = 'verify' }
+    ) {
+        param($InstallFails, $ExpectedStage)
+
+        $adapter = New-TestAdapter
+        $script:installFails = $InstallFails
+        $script:assessment = [Microsoft.Azure.Commands.Compute.Automation.Models.PSVirtualMachinePatchAssessmentResult]::new()
+        $script:assessment.Status = 'Succeeded'
+        $script:assessment.RebootPending = $false
+        $script:assessment.Patches = [Microsoft.Azure.Management.Compute.Models.VirtualMachineSoftwarePatchProperties[]]@(
+            [Microsoft.Azure.Management.Compute.Models.VirtualMachineSoftwarePatchProperties]::new(
+                $null, 'openssl', $null, $null, [string[]]@('Security'), $null, $null, $null, $null, $null)
+            [Microsoft.Azure.Management.Compute.Models.VirtualMachineSoftwarePatchProperties]::new(
+                $null, 'linux-image-6.8.0-1010-azure', $null, $null, [string[]]@('Security'), $null, $null, $null, $null, $null)
+        )
+        Mock -ModuleName Tuxlet.Maintenance Invoke-AzVMPatchAssessment { $script:assessment }
+        Mock -ModuleName Tuxlet.Maintenance Invoke-AzVMInstallPatch {
+            if ($script:installFails) { throw 'installation failed' }
+            [pscustomobject]@{ Status = 'Succeeded'; MaintenanceWindowExceeded = $false }
+        }
+        Mock -ModuleName Tuxlet.Maintenance Get-AzVM {
+            [pscustomobject]@{ Statuses = @([pscustomobject]@{ Code = 'PowerState/running' }) }
+        }
+        Mock -ModuleName Tuxlet.Maintenance Invoke-AzureTableRequest { @{ Status = 204 } }
+        Mock -ModuleName Tuxlet.Maintenance Restart-AzVM { throw 'must not restart' }
+
+        $result = InModuleScope Tuxlet.Maintenance -Parameters @{ Adapter = $adapter } {
+            param($Adapter)
+            Invoke-VmMaintenance -Adapter $Adapter -Vm @{
+                Id = '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm1'
+            } -Plan @{ updateClasses = @('Security'); perVmTimeoutMinutes = 45 } -RunContext @{
+                RunId = 'sdk-regression'; ActingIdentity = 'operator'
+            }
+        }
+
+        $result.outcome | Should -Be 'failed'
+        $result.stage | Should -Be $ExpectedStage
+        $result.verification | Should -Be 'assessment'
+        $result.updatesApplied | Should -Be 0
+        $result.kernelUpdatesWithheld | Should -Be 1
+        Should -Invoke -ModuleName Tuxlet.Maintenance Invoke-AzVMPatchAssessment -Times 2 -Exactly
+        Should -Invoke -ModuleName Tuxlet.Maintenance Restart-AzVM -Times 0 -Exactly
     }
 }
 

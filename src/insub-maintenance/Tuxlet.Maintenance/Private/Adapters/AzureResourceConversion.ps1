@@ -59,7 +59,7 @@ function ConvertFrom-AzurePatchAssessment {
         return @{ Status = 'Failed'; AvailablePatches = @(); RebootPending = $false }
     }
 
-    $patches = foreach ($patch in @($Result.AvailablePatches | Where-Object { $null -ne $_ })) {
+    $patches = foreach ($patch in @($Result.Patches | Where-Object { $null -ne $_ })) {
         @{
             Name           = [string]$patch.Name
             Classification = [string[]]@($patch.Classifications | Where-Object { $_ })
