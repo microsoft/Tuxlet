@@ -102,8 +102,8 @@ inspected. "No grant" describes this proposal, not proof of an Azure denial.
   a dedicated user-assigned managed identity per hosting subscription performs
   scheduled maintenance
   ([execution proposal](2026-12-09-maintenance-operator-execution.md#decision-outcome)).
-  This identity choice is contingent on that execution path; it is not portable
-  unchanged to the Hybrid Worker candidate described below.
+  Retain this cloud-job baseline while reviewing Network Security Perimeter
+  compatibility below; actual cloud-job/UAMI attribution remains unverified.
   `tuxlet-maint-operator` is the experimental name, not a deployed identity.
 - **Control plane and scope:** candidate VM/resource discovery reads, instance
   view, `installPatches/action`, `assessPatches/action`, `runCommand/action`,
@@ -193,10 +193,37 @@ requires one. Central telemetry/export identities are also deferred until the
 Storage reachability and network exceptions belong to
 [#31](https://github.com/microsoft/Tuxlet/issues/31), not to RBAC approval.
 
-### Unresolved Hybrid Worker execution and identity dependency
+### Unresolved cloud-job perimeter and identity compatibility
 
-The private-network candidate in #31 proposes an extension-based Hybrid Runbook
-Worker instead of a cloud job. It is not an accepted execution change.
+The revised network proposal in
+[#36](https://github.com/microsoft/Tuxlet/pull/36), supporting #31, retains
+Automation cloud jobs and evaluates Storage Network Security Perimeter (NSP)
+with a hosting-subscription inbound rule before reconsidering another execution
+model. NSP is an additional boundary on the public Table endpoint, not private
+connectivity or an Automation-account-only boundary. This proposal does not
+establish a private-only policy.
+
+The execution, network and identity owners must establish whether the actual
+cloud-job/UAMI/Table path qualifies under the subscription rule, which
+subscription attributes Azure evaluates, and the required identity attachment
+and configuration. Compatibility and enforcement remain unverified. Keep
+dedicated operator identity and Table authorization independent of the perimeter;
+do not broaden roles or change identity types merely to make access succeed.
+Administrator and temporary support reads need separately approved paths:
+managing a subscription does not establish that a human principal qualifies
+under its subscription-based inbound rule.
+
+Record the selected principal, effective grants and any approved operational
+access path in the inventory. Coordinate separately authorized compatibility
+and enforcement evidence with #31; documentation or Transition-mode access
+alone is not proof of enforced NSP behavior. An incompatible result returns to
+human review, not an automatic Hybrid Worker migration.
+
+### Conditional Hybrid Worker alternative
+
+Only if a later human decision revisits extension-based Hybrid Runbook Workers
+does the following identity constraint apply. It is not a required migration or
+an accepted execution change.
 [Microsoft Learn's Hybrid Worker identity guidance](https://learn.microsoft.com/en-us/azure/automation/automation-hrw-run-runbooks#use-runbook-authentication-with-managed-identities),
 reviewed on 2026-12-14, states that an Automation account's user-assigned managed
 identity cannot be used on a Hybrid Worker. It describes the account's
@@ -205,7 +232,7 @@ identity. The documented VM-identity path is unavailable when an Automation
 account managed identity is enabled; the account's system-assigned identity
 takes precedence.
 
-Before selecting the private-network candidate, the execution and identity
+Before selecting a Hybrid Worker alternative, the execution and identity
 owners must reconcile account identity configuration, worker identity selection
 and precedence, and the principal actually used by runbooks. Review worker-host
 and registration permissions separately from operator VM and Table grants.
