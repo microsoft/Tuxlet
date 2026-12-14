@@ -98,9 +98,12 @@ inspected. "No grant" describes this proposal, not proof of an Azure denial.
 
 #### Maintenance operator
 
-- **Purpose and principal:** a dedicated user-assigned managed identity per
-  hosting subscription, attached to its Automation runtime, performs scheduled
-  maintenance ([execution proposal](2026-12-09-maintenance-operator-execution.md#decision-outcome)).
+- **Purpose and principal:** under the existing Automation cloud-job proposal,
+  a dedicated user-assigned managed identity per hosting subscription performs
+  scheduled maintenance
+  ([execution proposal](2026-12-09-maintenance-operator-execution.md#decision-outcome)).
+  This identity choice is contingent on that execution path; it is not portable
+  unchanged to the Hybrid Worker candidate described below.
   `tuxlet-maint-operator` is the experimental name, not a deployed identity.
 - **Control plane and scope:** candidate VM/resource discovery reads, instance
   view, `installPatches/action`, `assessPatches/action`, `runCommand/action`,
@@ -190,6 +193,28 @@ requires one. Central telemetry/export identities are also deferred until the
 Storage reachability and network exceptions belong to
 [#31](https://github.com/microsoft/Tuxlet/issues/31), not to RBAC approval.
 
+### Unresolved Hybrid Worker execution and identity dependency
+
+The private-network candidate in #31 proposes an extension-based Hybrid Runbook
+Worker instead of a cloud job. It is not an accepted execution change.
+[Microsoft Learn's Hybrid Worker identity guidance](https://learn.microsoft.com/en-us/azure/automation/automation-hrw-run-runbooks#use-runbook-authentication-with-managed-identities),
+reviewed on 2026-12-14, states that an Automation account's user-assigned managed
+identity cannot be used on a Hybrid Worker. It describes the account's
+system-assigned identity, or an Azure worker VM's system- or user-assigned
+identity. The documented VM-identity path is unavailable when an Automation
+account managed identity is enabled; the account's system-assigned identity
+takes precedence.
+
+Before selecting the private-network candidate, the execution and identity
+owners must reconcile account identity configuration, worker identity selection
+and precedence, and the principal actually used by runbooks. Review worker-host
+and registration permissions separately from operator VM and Table grants.
+Record each required principal's scope, runtime attachment, lifecycle and
+effective permissions in the inventory. Neither an account system identity nor
+a worker VM identity is selected or provisioned here. This compatibility review
+blocks treating the cloud-job UAMI inventory as sufficient for a worker trial;
+documentation alone does not validate authentication on the selected runtime.
+
 ### Inventory ownership and maintenance
 
 **Proposed responsibility:** the Tuxlet dev team owns this planned-role baseline.
@@ -227,7 +252,8 @@ The [parent tracker](https://github.com/microsoft/Tuxlet/issues/28) and
 do not close this work as human-approved based on this document alone.
 Before provisioning, the named human decision must resolve the administrator and
 developer role choices, setup permissions/lifetime, support-grant mechanism,
-operator discovery/target scopes, Run Command risk and inventory ownership.
+operator discovery/target scopes, execution-path identity compatibility,
+Run Command risk and inventory ownership.
 The [M1 proof-input gate](../internal/roadmap/tdcv2-milestone-1.md#61-approve-the-proof-inputs)
 requires approved allowed/denied actions and a live test/cleanup plan.
 
