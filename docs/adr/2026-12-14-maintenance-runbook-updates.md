@@ -77,7 +77,8 @@ or obtain a separately approved, bounded exception.
 
 ### Trust and identity boundaries
 
-- **Publisher:** publishes immutable runbook bytes, dependency versions and release
+- **Tuxlet team (publisher):** approves releases for a channel and publishes
+  immutable runbook bytes, dependency versions and release
   metadata from public-ready infrastructure. It has no deployment role in enrolled
   subscriptions. A release manifest identifies its commit, content digests,
   runtime, dependencies and supported configuration/state-contract versions.
@@ -127,6 +128,11 @@ releases without per-release administrator approval. These channel names are
 examples, not a required channel catalog. An administrator can pause updates,
 switch channels or pin a release instead of following a channel.
 
+Release approval and update receipt are separate responsibilities: the Tuxlet
+team approves and publishes releases to a channel; subscription operators and
+instance owners receive those releases automatically through their selected
+channel. They do not repeat the Tuxlet team's release-approval process.
+
 Each update attempt resolves the selected channel to one immutable release and
 manifest digest, records them with the local configuration revision, and uses
 those exact bytes throughout the attempt. If the publisher advances the channel,
@@ -143,7 +149,7 @@ if it is not administratively disabled and remains eligible under its own
 plan-verification and maintenance checks. No unverified cached plan is introduced.
 
 Rollout proceeds by promoting a tested immutable release between channels, not
-by selecting individual customer subscriptions. For example, the publisher can
+by selecting individual customer subscriptions. For example, the Tuxlet team can
 offer a release on `preview`, then promote the same release to `stable` after
 reviewing test evidence. Subscriptions following each channel pick it up on their
 next successful check, subject to compatibility and safe activation. They need
