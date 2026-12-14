@@ -11,7 +11,7 @@ Project guidance:
 - [Customer requirement coverage](roadmap/customer-requirement-coverage.md):
   proposed milestone scope and acceptance gates.
 - [Maintenance storage network boundary](maintenance-storage-network-boundary.md):
-  draft execution-path options, network controls and approval/evidence gaps.
+  draft cloud-job perimeter evaluation, storage controls and approval/evidence gaps.
 
 Record durable architectural choices in [docs/adr](../adr/README.md).
 AI-maintained, human-reviewed behavioral contracts live in

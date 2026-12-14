@@ -5,219 +5,225 @@ date: 2026-12-14
 
 # Maintenance storage network boundary
 
-## Decision requested
+## Direction for review
 
-**Recommendation for Tuxlet dev team review:** if maintenance storage must reject
-callers outside an approved network boundary, run the operator on an
-extension-based Azure Automation Hybrid Runbook Worker in the hosting
-subscription. Connect it to Azure Table Storage through a Table private endpoint
-and disable storage public network access. This changes the proposed execution
-path and requires an explicit architectural decision before implementation.
+**Retain Azure Automation cloud jobs and evaluate Azure Network Security
+Perimeter (NSP) with a hosting-subscription inbound rule for maintenance
+storage.** Preserve the lightweight execution model rather than introducing a
+Hybrid Runbook Worker to obtain a private endpoint. Independently require the
+operator's dedicated managed identity and narrowly scoped Table permissions.
 
-The alternative is to retain the proposed Automation cloud job and explicitly
-accept a time-bound public-endpoint exception for a constrained trial. That
-exception would not satisfy the requested network restriction or prove
-operator-only reachability. If neither choice is approved, keep deployment and
-live validation blocked.
+NSP is a candidate additional access boundary on the public endpoint, not
+private connectivity. Its compatibility with the actual Automation
+cloud-job/user-assigned managed identity (UAMI)/Table path remains unverified.
+The next step is to resolve that compatibility before accepting a control
+design, not to assume either that it works or that a worker VM is necessary.
 
 This note supports [issue #31](https://github.com/microsoft/Tuxlet/issues/31),
-under [#28](https://github.com/microsoft/Tuxlet/issues/28). It is design input for
-maintainers and subscription/network administrators, not an accepted ADR,
-behavioral spec, deployment instruction, or enforcement claim. No approval,
-resource provisioning, or live trial is recorded here.
+under [#28](https://github.com/microsoft/Tuxlet/issues/28). It is design and
+evaluation input for maintainers and subscription administrators, not an
+accepted ADR, behavioral spec, deployment authorization or enforcement claim.
+The direction to revise this proposal does not authorize implementation or a
+live trial.
 
-## Existing proposal and verified constraints
+## Origin and cloud-job constraints
 
-At repository revision `2885a0599745dcc2755019a9f37217a4066d2140`, both the
+The [original review request](https://github.com/microsoft/Tuxlet/pull/27#discussion_r4877157159)
+asks to lock down storage as much as possible because only the operator needs
+it. It does not specify private endpoints or accept the overhead of a worker
+VM. #31 asks for a permitted boundary, feasible controls and eventual evidence;
+it does not itself accept an architecture.
+
+At source revision `2885a0599745dcc2755019a9f37217a4066d2140`, both the
 [execution ADR](../adr/2026-12-09-maintenance-operator-execution.md) and
 [state and identity ADR](../adr/2026-12-09-maintenance-state-and-identity.md)
-remain **proposed**. The latter explicitly describes an Automation cloud job
-using a public storage endpoint with identity-based access. It does not claim
-private isolation. Merging [PR #27](https://github.com/microsoft/Tuxlet/pull/27)
-did not accept those decisions.
+remain **proposed**. The latter explicitly describes a public storage endpoint
+with identity-based access. Merging
+[PR #27](https://github.com/microsoft/Tuxlet/pull/27) did not accept those
+decisions. Continued public-endpoint use is not automatically an exception to
+an established private-only policy.
 
 Microsoft Learn documentation reviewed on 2026-12-14 establishes these
 constraints, not successful operation of Tuxlet:
 
-- [Automation Private Link limitations][automation-private-link] explicitly
-  state that cloud jobs cannot access resources secured by private endpoints.
-  Adding a private endpoint to the Automation account does not attach a cloud
-  sandbox to the storage VNet.
-- [Running Hybrid Worker runbooks][hybrid-execution] states that storage
-  firewall restrictions block Automation cloud-runbook access, including when
-  the trusted-Microsoft-services exception is enabled. Automation is not a
-  supported trusted-service bypass for this path.
-- [Hybrid Runbook Workers][hybrid-overview] execute on their host and can access
-  private resources through its VNet. Extension-based workers are the supported
-  platform; agent-based workers are retired. `GuestAndHybridManagement` service
-  tags do not identify cloud-sandbox job execution.
-- [Storage private endpoints][storage-private-endpoints] support the `table`
-  subresource. A Blob private endpoint is not a Table endpoint. Creating a
-  private endpoint alone does not close the public endpoint.
-- [Storage firewall rules][storage-network-security] control the public
-  data-plane endpoint independently of authorization. [Firewall limitations][storage-limitations]
-  rule out using public IP rules to identify same-region Azure service traffic.
-  Regional Azure IP allowlists are not an operator-specific boundary.
+- [Automation Private Link limitations][automation-private-link] state that
+  cloud jobs cannot access resources secured by private endpoints. An
+  Automation-account private endpoint does not attach a sandbox to a VNet.
+- [Cloud runbook execution guidance][cloud-execution] says conventional Storage
+  firewall restrictions block cloud jobs even with the trusted-services
+  exception. That checkbox is not an Automation bypass.
+- [Storage IP-rule limitations][storage-limitations] prevent using public IP
+  rules to identify same-region Azure service traffic. We have not established
+  a documented dedicated cloud-job egress IP. An address observed in one job
+  or a broad Azure regional allowlist is not a reliable operator boundary.
+- [Storage NSP documentation][storage-nsp] explicitly covers Table HTTPS
+  operations and subscription-based inbound rules for callers from services
+  that are not onboarded to NSP. This is a separate mechanism from conventional
+  firewall allowlisting and warrants evaluation.
 
-## Candidate paths
+## Candidate perimeter
 
-| Candidate | Network boundary | Decision consequence |
-| --- | --- | --- |
-| Cloud job to public Table endpoint | No established operator-specific network restriction | Preserves current proposal; requires an explicit exception and leaves #31 network enforcement unmet |
-| Hybrid Worker to Table private endpoint | Private address and approved routing, with public storage access disabled | Recommended for review; adds a worker host, private DNS, network controls, cost and recovery ownership |
-| Hybrid Worker through a Storage service endpoint | Selected worker subnet allowed by storage firewall; Table endpoint remains public-addressed | Feasible alternative documented by Azure; not private-endpoint isolation |
+Propose associating the dedicated maintenance storage account with an NSP
+profile in the hosting subscription. Allow the hosting subscription through an
+inbound subscription-based rule; do not allow arbitrary public IP ranges or
+unrelated subscriptions. Use the normal public Table HTTPS endpoint and the
+existing proposed cloud-job operator identity.
 
-For the service-endpoint alternative, propose `publicNetworkAccess: Enabled`,
-`networkAcls.defaultAction: Deny`, and only the approved worker subnet in virtual
-network rules. Enable the region-appropriate Storage service endpoint on that
-subnet. Do not combine these settings with the private-only candidate and assume
-they describe the same boundary. An actual subnet/region choice remains pending.
+The [NSP service list][nsp-concepts] does not list Automation as an onboarded
+member. Therefore, do not assume the Automation account can join the perimeter
+or rely on intra-perimeter access. Evaluate the documented subscription-rule
+mechanism, including how Azure attributes requests made with the selected UAMI.
+An API Management managed-identity example is not proof of Automation support.
 
-## Recommended boundary for review
+For an accepted design, propose `publicNetworkAccess: SecuredByPerimeter` and
+an association with `accessMode: Enforced`, subject to confirming the supported
+Storage API and deployment configuration. [Transition mode][nsp-transition]
+can fall back to existing account firewall rules; successful access in that
+mode alone does not demonstrate enforcement.
 
-The proposed normal path is:
-**operator process on a dedicated Hybrid Worker -> approved VNet route ->
-Table private endpoint -> maintenance account's `runs` and `vmresults` tables**.
-Use HTTPS on TCP 443 and the normal storage Table hostname, with Entra ID
-authorization. For Azure public cloud, private DNS resolves
-`<account>.table.core.windows.net` through
-`privatelink.table.core.windows.net` to the endpoint's private IP. Do not use the
-`privatelink` hostname directly in application configuration.
+NSP enforced rules take precedence over the account firewall. Review the
+perimeter's complete membership and rule set, not just the intended inbound
+rule. Intra-perimeter traffic and any private endpoints create other admitted
+paths; NSP does not filter Private Link traffic. Do not create private endpoints
+or add unrelated resources to this candidate by default.
 
-Proposed controls, subject to acceptance and a separately reviewed change:
+This is a subscription-wide, identity-informed boundary, not an
+Automation-account-only or physical-source boundary. Other matching
+subscription resources may pass the perimeter gate but still need Table data
+authorization. Do not claim that a stolen operator token fails when replayed
+from elsewhere without establishing the relevant semantics. NSP on Storage
+does not filter the runbook's outbound traffic or reduce its VM permissions.
 
-- Place the worker in a dedicated operator subnet in the hosting subscription.
-  Do not assign a public IP by default or reuse a developer VM or a VM that
-  this operator can restart as its execution host. Review every worker in the
-  selected worker group, because Automation dispatches to the group, not a
-  particular machine.
-- Create an approved private endpoint for the account's `table` subresource.
-  Link the private DNS zone only to approved networks and review custom DNS
-  forwarding. DNS configuration is routing support, not an access-control rule.
-- Set storage `publicNetworkAccess: Disabled` and
-  `networkAcls.defaultAction: Deny`. Propose `bypass: None`, with no IP,
-  virtual-network, or resource-instance exceptions. Remove inherited bypasses
-  and review every private endpoint connection; [documented exceptions can remain
-  effective after public access is disabled][storage-limitations].
-- Restrict endpoint reachability to approved worker and operational sources.
-  Enable the applicable [private-endpoint subnet network policies][endpoint-policies]
-  and use reviewed NSG/routing controls to deny other routed sources. Explicitly
-  assess peering, VPN, ExpressRoute and default VNet rules; a private IP alone
-  does not isolate the operator. Validate the effective rules rather than
-  assuming a subnet or DNS-zone link excludes other networks.
-- Do not give developer clients, managed guest VMs, a central publisher or
-  deployment runners a steady-state Table data path. Resource deployment through
-  Azure Resource Manager is distinct from inserting, reading or migrating Table
-  rows. Any bootstrap data operation needs an approved in-boundary path.
+## Independent storage controls
 
-The network boundary identifies approved hosts and routes, not a process or
-identity. Other code on a permitted worker, or a compromised permitted host,
-can reach the endpoint. Keep workers dedicated and retain independent
-authentication and Table authorization. Subscription administrators can change
-network controls; this is not protection against the subscription owner.
+These controls remain necessary whether or not NSP proves compatible:
 
-### Execution and identity compatibility gates
+- Use a dedicated subscription-local maintenance account and only the required
+  tables. Do not reuse it for developer data, packages or unrelated services.
+- Authenticate with the dedicated operator managed identity. Explicitly set
+  `allowSharedKeyAccess: false`; [Shared Key guidance][shared-key] also documents
+  rejection of account-key-signed service/account SAS access. Do not distribute
+  account keys or add credential-based fallbacks.
+- Assign data permissions at the [individual table scope][table-roles] where
+  feasible and inspect inherited grants. Preserve separate administrator read
+  and time-bound support roles; developers receive no direct record access.
+  The proposed `runs` and `vmresults` operation-level restrictions still need
+  permission-model review and live verification. Table scope alone does not
+  prove insert-only or immutable audit records.
+- Give the operator no storage configuration, role-assignment or key-management
+  privileges. Limit and monitor who can alter these controls, including NSP
+  associations and rules. Subscription administrators can still change them.
+- [Require HTTPS][secure-transfer] and explicitly configure the supported
+  minimum TLS version. Disable Blob anonymous access as defense in depth if
+  the account supports Blob service; that setting does not secure Table data.
+- Review subscription-local diagnostics, redaction, retention and alerts for
+  authorization failures and changes to grants, Shared Key and perimeter
+  configuration. Avoid creating a diagnostics dependency cycle during recovery.
 
-Hybrid execution is not a drop-in network setting. The owner must provide a
-supported worker OS/extension, PowerShell 7.4 and required modules, scheduling
-target, patching, health monitoring and recovery. Worker unavailability delays
-maintenance; do not silently fall back to a cloud job.
+Table storage is not proposed solely for history. It also supplies conditional
+coordination writes, progress and recovery markers. Automation streams and
+managed diagnostic export can improve history but are asynchronous and do not
+replace those transactional semantics. This note does not change the proposed
+store or its audit requirements.
 
-The [Hybrid Worker identity guidance][hybrid-execution] says an Automation
-account's user-assigned managed identity cannot be used on a Hybrid Worker.
-It documents the Automation account's system-assigned identity, or a worker VM
-identity subject to Automation-account identity configuration. Therefore, the
-existing proposed operator UAMI cannot simply be assumed to work unchanged.
-The identity selection and precedence need explicit review in
-[#32](https://github.com/microsoft/Tuxlet/issues/32), without combining operator
-and administrator identities.
+## Compatibility evaluation and decision gates
 
-Storage isolation does not make all operator traffic private. The worker also
-needs reviewed connectivity for Automation job delivery/reporting, Azure
-management APIs, DNS and the [plan trust proposal's public GitHub fetches](../adr/2026-12-09-maintenance-plan-trust.md).
-Inventory actual destinations and extension/runtime dependencies before
-restricting outbound traffic. An Automation private endpoint is a separate
-choice, not a substitute for the Table endpoint. Coordinate worker packaging
-and runbook distribution with [#30](https://github.com/microsoft/Tuxlet/issues/30).
+Before accepting implementation scope, review:
 
-## Operational access, failures and exceptions
+- Whether the actual Automation cloud job can access Table HTTPS operations
+  through the proposed subscription rule using the selected UAMI. Establish
+  which subscription attributes Azure evaluates, relevant limitations and the
+  identity attachment/configuration. Coordinate this with
+  [#32](https://github.com/microsoft/Tuxlet/issues/32); do not change identity
+  types or grant broader permissions merely to obtain a successful call.
+- Required NSP/Storage API versions, region support, policy constraints,
+  configuration ownership, costs and diagnostics. Review the documented
+  [Storage feature limitations][storage-nsp], including incompatible backup
+  features, against the intended recovery requirements.
+- The administrator and support read path. Do not assume a human principal
+  qualifies for a subscription rule because that person manages the
+  subscription. Evaluate an approved managed-identity operational tool or
+  narrowly scoped explicit source rule, with separate data authorization.
+- Whether a subscription-wide boundary provides sufficient protection given
+  token compromise, other allowed resources and administrator control.
 
-Administrators need record reads under the existing proposal. Recommend a
-controlled administrative execution host with an approved private route and
-separate read permissions, rather than allowing administrator laptops or
-arbitrary hosted shells. Support access remains explicit, time-bound and
-revocable, with both network access and identity permission approved. No
-standing developer or support path is proposed.
+If NSP is incompatible, report the exact reason for human review. The team can
+accept identity-protected public access with its residual risks, revise the
+requirements or reconsider another execution/intermediary model. Do not
+silently disable enforcement, broaden the allowed subscriptions or introduce
+a Hybrid Worker. Hybrid/private-endpoint execution is a different hosting
+decision, not the default or a prerequisite for durable records.
 
-Routine recovery should repair DNS, routing, endpoint approval or worker health
-without opening public storage access. Control-plane recovery can remain
-available to authorized administrators: storage network rules protect data-plane
-operations, not Azure Resource Manager operations. Portal or Storage Explorer
-row reads still need a permitted data-plane path.
+The cloud-job baseline means no new worker packaging or worker-group targeting
+is requested from [#30](https://github.com/microsoft/Tuxlet/issues/30).
+Other workstreams' existing decisions remain independent; this draft does not
+accept or rewrite their ADRs.
+
+## Operational access and recovery
+
+Record the permitted operator, administrator and any temporary support paths
+alongside the accepted rule set. Routine troubleshooting should distinguish
+token/permission failure, perimeter denial and service unavailability.
+Authorized control-plane recovery remains distinct from Table data access.
 
 If coordination cannot be established, block new maintenance work and report
-the failed stage in Automation job output. If access fails mid-run, existing
-guest operations may continue; do not claim that a network block cancels them.
+the failed stage in Automation job output. Existing guest operations can
+continue after storage access fails; a perimeter block does not cancel them.
 Report missing final records as missing. Suspend scheduling and reconcile
-in-flight operations and lock state before resuming; network repair does not
-resolve the recovery gaps already described in the state ADR.
+in-flight operations and lock state before resuming.
 
-Any public trial path, additional endpoint, temporary network rule or emergency
-access needs an exception record **before use**: named approver, reason,
-subscription/resource and caller scope, permitted operations, start and expiry,
-responsible owner, revocation procedure and evidence of removal. No exception
-has been approved. Do not automatically widen the firewall, enable Shared Key
-or move operator credentials to another host to recover access.
+Do not automatically fall back to unenforced public access or Shared Key.
+Any temporary widening of an accepted boundary needs a named approver,
+reason, resource/caller scope, permitted operations, start/expiry, responsible
+owner, revocation procedure and evidence of removal. This is an exception to
+the eventual accepted controls, not a claim that public endpoints are already
+prohibited.
 
-## Approval and evidence still required
+## Approval and future evidence
 
-The Tuxlet dev team must record the execution/network choice and reconcile the
-proposed ADRs before implementation. Any required pilot spec/plan/task changes
-go through their own human review gates; this note does not modify them.
-The existing shared-core exception also remains unresolved here.
+Human approval of the eventual control design and any pilot spec/plan/task
+updates remains required before implementation. This note changes neither the
+pilot artifacts nor the execution ADR's unresolved shared-core exception.
+Separately obtain explicit approval before deploying resources or conducting
+any live compatibility trial. Record its design revision, subscription and
+resource scope, identities, test operations, owner, costs, disposable data,
+schedule state, stop conditions and cleanup.
 
-Separately, a named human must authorize deployment and any live trial. Record
-the approved design revision, subscription/resource scope, worker and operator
-identity, administrative route, accountable operating owner, costs, permitted
-test operations, disposable data, schedule state, stop conditions, cleanup and
-exception expiry. These approvals are pending, not implied by this note.
+Proposed future checks, **not results**:
 
-After approval, attach separately linked implementation changes and a reviewed
-live evidence record to #31. The following are proposed checks, **not results**:
+- Capture the deployed revision, actual cloud-job target and identity,
+  Storage public-access settings, NSP association mode, all rules/memberships,
+  fallback firewall settings and any private endpoint connections.
+- Show the actual cloud operator's required `runs` reads/inserts/conditional
+  updates and `vmresults` reads/inserts with NSP enforced. An ARM query,
+  resource creation or a Transition-mode success is insufficient.
+- Isolate perimeter evaluation from Table authorization. In an explicitly
+  approved disposable-data trial, hold an authorized test identity and harmless
+  read constant while changing only the matching perimeter allowance. Also
+  test a suitably authorized nonmatching subscription identity under a reviewed
+  plan. Correlate each outcome with NSP access logs; a generic 403 or missing
+  data role alone does not prove perimeter denial. Do not copy operator tokens
+  to external hosts or infer physical-origin enforcement from these checks.
+- Separately verify actual operator per-table permissions, denied identities,
+  rejected Shared Key/SAS and insecure transport. These are authorization and
+  transport checks, not NSP boundary evidence.
+- Verify approved administrator reads, support revocation if exercised,
+  fail-closed behavior and recovery without silent enforcement fallback.
+  Remove trial data, temporary grants/rules and other test resources, and
+  record cleanup without publishing tokens or sensitive identifiers.
 
-- Capture the deployed revision, job execution target, effective public-access
-  and firewall settings, bypasses, endpoint approvals, DNS answers, routes and
-  relevant NSG policies. Record timestamps and sanitized correlation IDs.
-- From the actual operator worker, show required `runs` coordination
-  reads/inserts/conditional updates and `vmresults` reads/inserts over the
-  approved Table route. Resource creation, TCP connectivity or an ARM query
-  alone is insufficient.
-- Independently test network denial with a dedicated, approved test principal
-  authorized for a harmless Table read on disposable data. Keep that principal
-  and operation constant across permitted and excluded test sources. Include
-  a non-permitted routed VNet/subnet and an external public source. Do not copy
-  operator managed-identity tokens or grant outsiders operator permissions.
-- Correlate excluded-source failure with effective network policy and available
-  service/network diagnostics. A generic 403, missing role, DNS failure or
-  timeout alone is not proof of the intended network enforcement.
-- Separately, from a permitted network, test the actual operator's intended
-  per-table read/insert/update/delete boundaries and denied identities. These
-  are identity/permission checks, not network-denial evidence. The feasibility
-  of the proposed granular roles remains unproven here.
-- Verify the approved administrative read path, temporary support revocation
-  if exercised, fail-closed behavior on lost storage access, and restoration
-  without a public fallback. Remove trial data, temporary roles and access
-  paths; record cleanup and remaining resources without publishing secrets.
-
-**Acceptance status:** this draft supplies a proposed boundary, constraints,
-exceptions process and recovery considerations. Human acceptance is pending.
-Accepted controls have not been implemented; no live allow/deny evidence exists
-from this work. The implementation and validation criteria of #31 remain open.
+**Acceptance status:** cloud-job-compatible NSP is proposed for evaluation,
+not proven compatible or accepted. No controls have been implemented and no
+live allow/deny evidence was produced here. #31 remains open pending the
+accepted design, separately linked implementation, approved evidence and
+operational outcome, or explicit human disposition of unmet criteria.
 
 [automation-private-link]: https://learn.microsoft.com/en-us/azure/automation/how-to/private-link-security#limitations
-[hybrid-execution]: https://learn.microsoft.com/en-us/azure/automation/automation-hrw-run-runbooks
-[hybrid-overview]: https://learn.microsoft.com/en-us/azure/automation/automation-hybrid-runbook-worker
-[storage-private-endpoints]: https://learn.microsoft.com/en-us/azure/storage/common/storage-private-endpoints
-[storage-network-security]: https://learn.microsoft.com/en-us/azure/storage/common/storage-network-security
+[cloud-execution]: https://learn.microsoft.com/en-us/azure/automation/automation-runbook-execution#runbook-execution-environment
 [storage-limitations]: https://learn.microsoft.com/en-us/azure/storage/common/storage-network-security-limitations
-[endpoint-policies]: https://learn.microsoft.com/en-us/azure/private-link/disable-private-endpoint-network-policy
+[storage-nsp]: https://learn.microsoft.com/en-us/azure/storage/common/storage-network-security-perimeter
+[nsp-concepts]: https://learn.microsoft.com/en-us/azure/private-link/network-security-perimeter-concepts
+[nsp-transition]: https://learn.microsoft.com/en-us/azure/private-link/network-security-perimeter-transition
+[shared-key]: https://learn.microsoft.com/en-us/azure/storage/common/shared-key-authorization-prevent
+[table-roles]: https://learn.microsoft.com/en-us/azure/storage/tables/assign-azure-role-data-access
+[secure-transfer]: https://learn.microsoft.com/en-us/azure/storage/common/storage-require-secure-transfer
