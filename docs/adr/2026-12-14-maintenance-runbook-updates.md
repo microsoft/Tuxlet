@@ -86,8 +86,8 @@ or obtain a separately approved, bounded exception.
 - **Subscription administrator:** approves the HTTPS artifact source and selects
   a channel locally. This delegates approval of subsequent releases on that
   channel to its publisher; it does not require approval of every release.
-  Only the administrator can change the trusted source or channel, pause updates,
-  or pin an exact release. Fetching content and digests from the same source
+  Only the administrator can change the trusted source or channel, or pin an
+  exact release. Fetching content and digests from the same source
   checks consistency, not independent publisher approval. A compromised publisher
   can serve malicious code with matching digests. This residual risk needs human
   acceptance; signing with a separate trust root would require additional design.
@@ -109,8 +109,8 @@ This ADR does not approve any broad built-in role.
 
 The administrator owns bootstrap, disablement, permission revocation and recovery
 of a broken updater. The normal maintenance-release path cannot update the updater
-itself or its trust configuration. An updater upgrade requires separate
-administrator approval through the bootstrap path.
+itself or its trust configuration. For now, updating the updater requires the
+administrator to repeat the manual bootstrapping procedure.
 
 ### Integration boundary
 
@@ -125,8 +125,9 @@ requires explicit review, not silently widened permissions or network access.
 The administrator selects an update channel, such as `stable` or `preview`, once.
 The local updater polls that channel and automatically installs compatible
 releases without per-release administrator approval. These channel names are
-examples, not a required channel catalog. An administrator can pause updates,
-switch channels or pin a release instead of following a channel.
+examples, not a required channel catalog. An administrator can switch channels
+or pin a release instead of following a channel. A pin keeps the instance on that
+exact release until the administrator changes or removes it.
 
 Release approval and update receipt are separate responsibilities: the Tuxlet
 team approves and publishes releases to a channel; subscription operators and
@@ -165,31 +166,32 @@ not require each administrator to approve the release again.
 
 ### Activation, partial failure and recovery
 
-Serialize update attempts per subscription using durable operation identity and
-conditional coordination. Bind each attempt to its desired configuration revision.
-A changed local channel, pin or pause setting invalidates activation under the
-older configuration. Movement of the channel's release pointer alone does not
-change the immutable candidate already being applied.
+Allow only one update attempt at a time in each subscription. Record the attempt
+and its local configuration revision so an interrupted attempt can be recovered.
+If the administrator changes the channel or pin before the release is enabled,
+stop and use the new selection. If the publisher moves the channel pointer,
+finish applying the immutable release already selected for this attempt.
 
-Prepare and verify the complete candidate before enabling it. Fence new
-maintenance starts while switching versions, then inspect active Automation jobs
-and outstanding guest-side operations. Disabling a schedule does not stop jobs
-already running, and an ended job does not prove its VM operation ended. Unknown
-or interrupted activity holds activation for administrator reconciliation.
-The implementation must prove the fence covers manual starts as well as schedules.
+Download and verify the complete release before enabling it. Prevent new
+maintenance jobs from starting during the switch, including scheduled and manual
+starts. Wait for existing jobs and their guest-side operations to finish.
+Disabling a schedule does not stop running jobs, and a completed job does not
+prove that its guest-side operations ended. If their status is unknown, do not
+switch releases until the administrator has checked what is still running.
 
-Do not modify code or dependencies beneath an active job. If isolation cannot be
-proved, use a separate versioned deployment unit and switch only after quiescence.
-Verify the published bytes and dependency set after activation, then restore only
-the previously authorized schedule configuration. A successful import or publish
-response alone is not deployment completion.
+Do not replace code or dependencies used by a running job. After installing the
+release, read back and verify the published code and dependencies before allowing
+maintenance jobs to start again. Restore the existing schedule settings; do not
+enable schedules that were disabled before the update. An import or publish
+success response alone does not prove that the complete release is installed.
 
 Retries reconcile observed Azure state with the same operation and release
 instead of blindly repeating writes. Timeouts require read-back before retry;
 access denial and digest or compatibility failures need intervention, not an
 unbounded retry loop. Persist the last completed stage and any leftover resources.
-If failure leaves the active release uncertain, keep maintenance fenced until
-reconciled. One failed subscription does not rewrite successful subscriptions.
+If failure leaves the installed release uncertain, prevent new maintenance jobs
+until the administrator has checked and repaired the installation.
+One failed subscription does not rewrite successful subscriptions.
 Report a mixed rollout as partial, never fleet success.
 
 ### Rollback
@@ -214,7 +216,7 @@ and an inspectable health signal in the hosting subscription, readable only by
 authorized administrators and support readers. Do not assume the operator's
 proposed Table permissions are suitable for the updater's records.
 
-Report selected channel or pin, paused status, last resolved desired release,
+Report selected channel or pin, last resolved desired release,
 observed published release and digests, configuration revision, previous release,
 operation/job identifiers, stage, timestamps and last
 error. Track the release actually started by each maintenance job separately from
@@ -246,12 +248,12 @@ reconcile the maintenance operator's Spec Kit artifacts through their human revi
 gates and link the approved implementation and validation work from #30. Do not
 create a parallel behavioral spec or mirror individual pilot tasks into Issues.
 
-Validation should cover automatic channel updates, pauses and pins, publisher
+Validation should cover automatic channel updates, version pins, publisher
 channel changes during an attempt, tampered artifacts, denied permissions,
 incompatible dependencies, concurrent updaters, local configuration changes, active maintenance,
 lost publish responses, interrupted activation, stale reporting and compatible
 rollback. Controlled Azure trials must prove actual permission denials, artifact
-read-back, job fencing, per-job release attribution and recovery in at least two
+read-back, blocking new jobs during updates, per-job release attribution and recovery in at least two
 test subscriptions, including a partial rollout. Retain the evidence locally and
 reconcile test resources and grants.
 
