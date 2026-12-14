@@ -134,9 +134,10 @@ team approves and publishes releases to a channel; subscription operators and
 instance owners receive those releases automatically through their selected
 channel. They do not repeat the Tuxlet team's release-approval process.
 
-Each update attempt resolves the selected channel to one immutable release and
-manifest digest, records them with the local configuration revision, and uses
-those exact bytes throughout the attempt. If the publisher advances the channel,
+Each update attempt resolves the configured version pin directly or, when no pin
+is set, the selected channel. It records the resolved immutable release and
+manifest digest with the local configuration revision and uses those exact bytes
+throughout the attempt. If the publisher advances the channel,
 the new release applies to a subsequent attempt, not an update already in progress.
 Maintenance policy remains independently governed by the
 [plan-trust proposal](2026-12-09-maintenance-plan-trust.md). A code update must not
@@ -191,8 +192,9 @@ access denial and digest or compatibility failures need intervention, not an
 unbounded retry loop. Persist the last completed stage and any leftover resources.
 If failure leaves the installed release uncertain, prevent new maintenance jobs
 until the administrator has checked and repaired the installation.
-One failed subscription does not rewrite successful subscriptions.
-Report a mixed rollout as partial, never fleet success.
+Each subscription reports only its own outcome. Publishing a release to a channel
+does not prove that any subscription installed it; this design makes no
+fleet-wide success claim.
 
 ### Rollback
 
@@ -253,8 +255,10 @@ channel changes during an attempt, tampered artifacts, denied permissions,
 incompatible dependencies, concurrent updaters, local configuration changes, active maintenance,
 lost publish responses, interrupted activation, stale reporting and compatible
 rollback. Controlled Azure trials must prove actual permission denials, artifact
-read-back, blocking new jobs during updates, per-job release attribution and recovery in at least two
-test subscriptions, including a partial rollout. Retain the evidence locally and
+read-back, blocking new jobs during updates, per-job release attribution and
+recovery in at least two test subscriptions. The test team must observe one
+subscription succeeding and another failing, with each subscription's local
+records accurately reporting its own outcome. Retain the evidence locally and
 reconcile test resources and grants.
 
 Live work requires separate subscription, spending and test-plan approvals under
