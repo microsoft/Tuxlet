@@ -10,11 +10,17 @@ trial scope; see the [spec review record](../../specs/001-insub-maintenance-oper
 That review did not authorize this session to perform Azure operations. Execute the live
 steps only with separate authorization for the target subscription.
 
+The merged maintenance ADRs remain **proposed**. See the
+[plan's constitution check](../../specs/001-insub-maintenance-operator/plan.md#constitution-check)
+for the outstanding approval and evidence gaps; merging the proposals did not record their
+acceptance or approve a constitution exception.
+
 ## Trial boundaries
 
 - Deploy only the operator, its identity, storage, permissions and Automation resources.
-  VM creation belongs to the Tuxlet CLI. This checkout has no CLI implementation; existing
-  CLI-created test VMs are a prerequisite, not something this procedure provisions.
+  VM creation belongs to the Tuxlet CLI. The current CLI workspace does not implement VM
+  provisioning; existing CLI-created test VMs are a prerequisite, not something this
+  procedure provisions.
 - Use an isolated test subscription and a unique deployment ID. The operator discovers VMs
   across that subscription. Maintenance is opt-out for owned, eligible VMs: inventory the
   matching deployment tags before running, not just the intended test resource group.
@@ -24,6 +30,8 @@ steps only with separate authorization for the target subscription.
   [research R13](../../specs/001-insub-maintenance-operator/research.md).
 - Keep the plan tag, plan window and administrator window unchanged from the first tick
   until the run is complete. Do not exercise crash recovery or lease takeover in this trial.
+- Keep each job well below Automation's three-hour cloud-job limit. PowerShell jobs stopped
+  at that limit are not automatically restarted; see [research R10](../../specs/001-insub-maintenance-operator/research.md#r10-scale-and-time-fr-023-sc-010).
 - Leave scheduling unattached until package imports, permissions and a manual tick work.
   Stop and inspect any interrupted or hung job; do not launch a replacement while Azure
   patching or restart operations might still be active.

@@ -1,15 +1,26 @@
 # Implementation Plan: In-sub Maintenance Operator (Milestone 1)
 
-**Branch**: `exp/m1-insub-speedrun` (feature `001-insub-maintenance-operator`) | **Date**: 2026-11-25 | **Spec**: [spec.md](spec.md)
+**Branch**: `prep/m1-insub-integration-trial` (feature `001-insub-maintenance-operator`) | **Updated**: 2026-12-14 | **Spec**: [spec.md](spec.md)
 
 **Input**: Feature specification from `specs/001-insub-maintenance-operator/spec.md`
 
 > **Initial integration trial.** The requesting human authorized these technology choices for
 > main on 2026-12-08; see the [recorded review](spec.md) and
 > [trial boundaries](../../src/insub-maintenance/INTEGRATION-TRIAL.md). This plan originated in
-> the [speedrun experiment](speedrun-notes.md). Its original gate analysis below is historical:
-> the trial permits the unattended PowerShell operator outside the future CLI/shared core,
-> but does not claim full M1 acceptance or successful live validation.
+> the [speedrun experiment](speedrun-notes.md). The merged ADRs remain proposed; the updated
+> constitution check below does not treat the original experiment waiver, merged proposals
+> or local checks as architecture acceptance, a constitution exception or live evidence.
+
+## Architecture alignment
+
+The implementation follows the proposed
+[execution model](../../docs/adr/2026-12-09-maintenance-operator-execution.md),
+[plan trust](../../docs/adr/2026-12-09-maintenance-plan-trust.md), and
+[maintenance state and identity boundary](../../docs/adr/2026-12-09-maintenance-state-and-identity.md).
+Automation hosts custom orchestration; Azure's on-demand APIs perform patching. The two tables
+hold maintenance coordination and records, not client lifecycle or durable setup state.
+The [client stack](../../docs/adr/2026-12-08-client-stack.md) and
+[client lifecycle](../../docs/adr/2026-12-08-client-azure-lifecycle.md) proposals remain separate.
 
 ## Summary
 
@@ -17,8 +28,10 @@ The In-sub Service runs scheduled Linux patching on owned, enabled, running dev 
 hosting subscription, with no developer client involved. It verifies trust in the maintenance
 plan before every run. A plan is accepted only if:
 
-- its protected release tag resolves to a revision;
+- its administrator-configured release tag resolves to a revision;
 - its digest is in the publisher's digest index at that same revision.
+
+Protecting the tag is a publisher obligation, not a setting verified by the operator.
 
 The service acts only on eligible VMs and never changes kernel packages. It holds reboots while
 an interactive SSH session is open. It records one honest, audited result per VM in the hosting
@@ -37,7 +50,8 @@ subscription.
 - **Reboots.** A Run Command checks for open SSH sessions just before a controlled
   `Restart-AzVM`.
 - **Records.** State and audit records live in Azure Table storage in the hosting subscription.
-  Deterministic keys make retries and restarts idempotent.
+  Deterministic keys and conditional writes support duplicate detection and resumption;
+  they do not prove complete recovery or exactly-once Azure side effects.
 - **Infrastructure.** Bicep templates deploy the operator and its supporting resources, not VMs.
   Running a deployment requires separate authorization.
 
@@ -57,10 +71,11 @@ subscription.
 
 - `runs`: run records (`run`, `trust`, `missed`, `skipped`), the lock, the health row and
   progress markers.
-- `vmresults`: per-VM audit entries only, append-only for the operator.
+- `vmresults`: per-VM audit entries only, with intended operator read/insert-only access.
 
 Shared-key access is disabled; Entra ID RBAC only, through a table-scoped custom data role with
-no delete (R7).
+no delete (R7). Actual role enforcement remains unverified live. Run-level rows remain mutable;
+insert-only VM records are not immutable storage.
 
 **Testing**: Pester 5 for unit, contract and scenario tests against a fake adapter.
 PSScriptAnalyzer for lint. `Test-Json` for JSON Schema validation. `bicep build` and `bicep lint`
@@ -75,9 +90,12 @@ Azure Linux 3 is unverified
 **Project Type**: A background service, made of a scheduled runbook, a PowerShell module and
 IaC.
 
-**Performance Goals**: A 50-VM run finishes within the default 4-hour window. Up to 10 VMs are
-processed in parallel, with a 45-minute limit per VM. A run is resumable if Automation unloads
-the job at its 3-hour fair-share limit (R10).
+**Performance Goals**: The full M1 target is 50 VMs within the effective window, with up to 10
+parallel workers and a default 45-minute patch-installation budget per VM. Capacity remains
+unproven: five full installation waves alone take 3.75 hours, exceeding Automation's three-hour
+cloud-job limit before assessment and reboot overhead. PowerShell jobs stopped at that limit
+are not automatically restarted. A later tick can attempt application-level resumption under
+R9, but the initial trial excludes recovery testing and stays small (R10).
 
 **Constraints**:
 
@@ -103,21 +121,25 @@ CLARIFICATION items.
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-| Principle | Pre-design | Post-design | Notes |
+| Principle | Design mechanism | Current status | Notes |
 |---|---|---|---|
-| I. Open source, public-ready | Pass | Pass | Public tooling only: PowerShell, PSGallery Az modules, Bicep, public GitHub plan repo. No internal feeds. |
-| II. Subscription boundary, least privilege | Pass | Pass | Compute, state and audit stay in the hosting subscription. A dedicated UAMI uses a custom role listing exact actions ([operator-role.md](contracts/operator-role.md)). Same role model for platform and customer subscriptions. |
-| III. CLI and shared core are the product | **Violation** | **Violation (justified)** | The operator logic is a server-side PowerShell module, not the shared core. See Complexity Tracking. Records use versioned JSON schemas so the core and CLI can read them later. |
-| IV. Honest state, safe failure | Pass | Pass | Results come from on-VM assessment. `unverified`, `notReached` and `rebootHeld` are first-class outcomes. Missed runs can be derived from `nextDueBy` without the service running (R12). |
-| V. Durable, idempotent operations | Pass | Pass | The run ID is derived from the window occurrence. Audit records are insert-only with deterministic keys. A leased lock with a per-job holder ID and ETag concurrency keeps a later tick in the same window out while the first job is alive (`ActiveElsewhere`) and lets it take over only after the lease expires (R8). A taken-over run keeps its recorded plan revision and skips VMs that already have a final result; a completed run is a no-op. |
-| VI. Trusted runtime configuration | Pass (gap) | Pass (gap) | Tag plus digest index, verified on every run, with no fallback. The same-repository trust gap (CR-15) was accepted at clarify. |
-| VII. Attributable, auditable | Pass | Pass | One audit entry per VM considered and per rejected, missed or skipped run. Every infrastructure resource carries `tuxlet-owner`, `tuxlet-deployment` and `tuxlet-component` tags (R16). The operator cannot delete or update its own audit rows. The operator creates no resources on VMs. |
-| VIII. Azure-native first | Pass | Pass | Update Manager APIs do the patching. Custom orchestration is justified in R2. The operating record (FR-022) is drafted in R18. |
-| IX. Evidence over assertion | Pass (unit) / **Gap (live)** | Same | Pester covers every acceptance scenario against fakes. Live runs are out of the experiment's scope. See Complexity Tracking. |
-| Workflow: decision before critical-path build | **Waived (experiment)** | Same | The experiment assumptions stand in for the M1 §7 decision. See [speedrun-notes.md](speedrun-notes.md). |
-| Security: no public IP, least privilege, no VM content | Pass | Pass | The operator creates no network resources. It collects only update and reboot metadata and a session count, never usernames or commands. |
+| I. Open source, public-ready | Public tooling and artifacts | No design conflict identified | PowerShell, PSGallery Az modules, Bicep and a public GitHub plan source; no internal feeds. |
+| II. Subscription boundary, least privilege | Dedicated UAMI and scoped roles | Live enforcement and policy review pending | Compute, state and records stay in the hosting subscription. Exact actions are in [operator-role.md](contracts/operator-role.md). Run Command permits arbitrary guest scripts; the storage endpoint is public and identity-authenticated. |
+| III. CLI and shared core are the product | Separate server-side PowerShell module | **Named exception approval pending** | Versioned contracts do not satisfy shared-core implementation. The execution ADR proposes a trial-only exception, revisited at M1 exit or before expansion, whichever comes first. |
+| IV. Honest state, safe failure | Assessment-based outcomes | Implemented; live evidence pending | `unverified`, `notReached` and `rebootHeld` are explicit. Stale health and interrupted-run gaps remain documented in the trial procedure. |
+| V. Durable, idempotent operations | Deterministic keys, ETags, lock and progress markers | **Recovery gaps; not a full pass** | Hung Azure work can outlive the lease. A recorded restart can remain unissued, and window changes can prevent resumption. Manual inspection bounds the trial; it does not prove durability or constitute an approved exception. |
+| VI. Trusted runtime configuration | Same-revision tag and digest verification; no fallback | Publisher-risk acceptance pending | The mechanism implements the clarification choice. The trust ADR separately requires explicit acceptance that a publisher can replace both plan and digest. |
+| VII. Attributable, auditable | Tagged infrastructure and per-VM records | Live enforcement and retention review pending | Taggable resources carry attribution. `vmresults` has intended read/insert-only operator access; `runs` remains mutable. Neither is immutable storage. |
+| VIII. Azure-native first | Native patch APIs, custom policy orchestration | Operating owner pending | R2 justifies orchestration. R18 is still a draft operating record with no named owner. |
+| IX. Evidence over assertion | Local unit, contract and scenario checks | **Live M1 evidence pending** | Local checks do not establish Automation imports, role enforcement, VM-agent behavior, recovery or capacity. |
+| Workflow: decision before critical-path build | Historical experiment waiver; merged ADR proposals | Formal architecture review pending | The 2026-12-08 review authorizes trial technology and scope, not acceptance of every requirement or the proposed ADR exceptions. |
+| Security: no public IP, least privilege, no VM content | No VM provisioning or network resources; metadata-only records | Live identity and policy review pending | A public storage service endpoint is not a VM public IP and is not private network isolation. |
 
-**Gate result**: PASS. The violations, the gap and the waiver are justified below.
+**Gate result**: Not a full M1 pass. The human-authorized trial scope remains as recorded in
+[spec.md](spec.md), with the operational controls in the trial procedure. The merged ADRs are
+still proposed. Named shared-core exception approval, an explicit bounded durability exception
+or remediation, publisher-risk acceptance, identity review and operating ownership remain
+human review items. No approver or waiver is inferred from merge.
 
 ## Project Structure
 
@@ -176,9 +198,9 @@ src/insub-maintenance/
     └── Fakes/                       # Fake Azure and GitHub adapter
 ```
 
-**Structure Decision**: Everything lives under a single `src/insub-maintenance/` root. This
-keeps the experiment self-contained and easy to delete. Repository layout is an open M1
-decision, so this choice does not set it.
+**Structure Decision**: The operator lives under a single `src/insub-maintenance/` root,
+separate from the Rust client workspace. This keeps maintenance packaging self-contained
+without selecting a layout for other capabilities.
 
 - The module holds all logic.
 - The runbook is a thin entry point that builds the real adapter and calls
@@ -187,9 +209,10 @@ decision, so this choice does not set it.
 
 ## Complexity Tracking
 
-| Violation | Why Needed | Simpler Alternative Rejected Because |
+| Gap or exception | Rationale and alternatives | Boundary and review status |
 |---|---|---|
-| III: operator logic outside the shared core and CLI | The operator runs unattended inside the subscription. There is no shared core or CLI language decision yet, and Automation hosts PowerShell natively. | Waiting for the core would block M1 operator work. A .NET core on Functions is a real option, but it is the M1 §7 decision this experiment is testing against. Mitigation: all plans and records are versioned JSON schemas in `contracts/`, so a future core or CLI can read them without sharing code. |
-| IX: no controlled live runs in this experiment | The experiment is not authorized to deploy to Azure. | Fakes alone are not evidence. The live-run procedure is in quickstart.md. SC-001–SC-004, SC-006, SC-009 and SC-010 stay **unproven** until it runs. |
-| Workflow: build before the governing decision is recorded | The speedrun deliberately tests implementation before the M1 §7 decision. | Waiting defeats the experiment. The branch is not for merge, and the clean spec stays the baseline. |
-| VI (residual): trust anchor in the same repository as the plans | Accepted at clarify (Q1). Signing is deferred to M2. | Commit-SHA pinning needs re-provisioning for every plan change. The human chose tag plus index. |
+| III: operator logic outside the shared core and CLI | Automation hosts the existing PowerShell operator without a client running. Rehosting would introduce a different packaging and integration path; the Rust client workspace does not provide maintenance orchestration. | The execution ADR proposes a maintenance-trial-only exception, reviewed at M1 exit or before expansion, whichever comes first. Named Tuxlet Team approval is not recorded here. Versioned contracts support future clients but do not close this gap. |
+| V: incomplete recovery guarantees | Retain the implemented coordination store rather than replace it before live observation. Keep a few disposable VMs, fixed inputs, and inspection after interrupted or hung jobs. | The state ADR lists recovery gaps but does not record a bounded principle V exception. Any exception needs a human-recorded approver, reason, scope and expiry; manual controls alone are not compliance. |
+| IX: no controlled live evidence | Local checks cannot establish the real Azure integration. No deployment is authorized by this cleanup. | Use the initial trial procedure first; the broader acceptance work remains in quickstart.md. M1 success criteria remain unproven until recorded live evidence exists. |
+| Workflow: historical build before decision | The original speedrun used experiment assumptions. The subsequent human review authorizes trial scope and the merged ADRs record the proposed architecture. | The original experiment waiver is not a general implementation or deployment approval. Preserve the ADR review gates. |
+| VI: trust anchor in the same repository as the plans | Tag plus index permits publisher-driven changes without changing the operator pin. Commit-only pinning requires administrator changes for each revision; signing needs a separate trust-root design. | The mechanism was chosen at clarification. The trust ADR still requires explicit human acceptance of publisher compromise risk for the trial; revisit before expansion. |

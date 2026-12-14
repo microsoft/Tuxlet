@@ -15,6 +15,15 @@ CLI-created VMs, with a fixed plan/window and inspection after interrupted or hu
 This records trial scope, not approval of every requirement or proof of the success criteria.
 See the [integration-trial procedure](../../src/insub-maintenance/INTEGRATION-TRIAL.md).
 
+**ADR alignment (2026-12-14)**: The merged
+[execution](../../docs/adr/2026-12-09-maintenance-operator-execution.md),
+[plan-trust](../../docs/adr/2026-12-09-maintenance-plan-trust.md), and
+[state-and-identity](../../docs/adr/2026-12-09-maintenance-state-and-identity.md)
+ADRs record proposals consistent with the trial's technology choices. They remain marked
+**proposed**; merge is not a recorded acceptance of the ADRs, their residual risks or a
+constitution exception. The [plan's constitution check](plan.md#constitution-check) records
+the remaining review gaps without changing the full M1 requirements below.
+
 **Input**: User description: "M1 In-sub Service: a maintenance operator in the hosting
 subscription. It runs one scheduled maintenance action, proposed as periodic Linux patching,
 on owned and enabled dev VMs, under a scoped identity, with no developer laptop involved. It
@@ -529,8 +538,10 @@ make the decisions.
 
 - **Maintenance operator design** (M1 §7): the 2026-12-08 human review authorizes the
   PowerShell/Automation, Update Manager, controlled-restart and tag-plus-digest choices for
-  main and the initial integration trial. Integration with the eventual setup-state design
-  remains open; this trial does not decide the durable setup architecture.
+  main and the initial integration trial. The merged maintenance ADRs above remain proposals,
+  with explicit shared-core exception and publisher-risk reviews outstanding. Integration with
+  the eventual setup-state design remains open; this trial does not decide the durable setup
+  architecture or replace the separate client lifecycle proposal.
 - **Setup-state decision** (M1 §7): needed to determine "setup finished" for eligibility, and to
   avoid collisions between setup and maintenance.
 - **Permission and resource layout** (M1 §6.1, §7): defines the operator identity's allowed and

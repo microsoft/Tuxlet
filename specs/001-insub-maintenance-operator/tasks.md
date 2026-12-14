@@ -9,6 +9,11 @@ successful Azure validation or M1 acceptance. The human-authorized next step is 
 [initial integration trial](../../src/insub-maintenance/INTEGRATION-TRIAL.md); remaining
 recovery limitations are recorded there rather than silently treated as completed behavior.
 
+**ADR alignment (2026-12-14)**: The merged maintenance ADRs remain proposed. See
+[architecture alignment](plan.md#architecture-alignment) and the
+[constitution check](plan.md#constitution-check) for the applicable boundaries and outstanding
+human reviews. This reconciliation does not change task completion or claim live acceptance.
+
 **Input**: Design documents from `specs/001-insub-maintenance-operator/`. They are
 [plan.md](plan.md), [spec.md](spec.md), [research.md](research.md),
 [data-model.md](data-model.md), [contracts/](contracts/) and [quickstart.md](quickstart.md).

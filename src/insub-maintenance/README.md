@@ -14,8 +14,17 @@ writes an audit record for each run and each VM to Table storage.
 - How it is built: [plan](../../specs/001-insub-maintenance-operator/plan.md)
 - How to validate it: [quickstart](../../specs/001-insub-maintenance-operator/quickstart.md)
 
+The merged maintenance ADRs describe the proposed
+[execution model](../../docs/adr/2026-12-09-maintenance-operator-execution.md),
+[plan trust](../../docs/adr/2026-12-09-maintenance-plan-trust.md), and
+[state and identity boundary](../../docs/adr/2026-12-09-maintenance-state-and-identity.md).
+They remain marked **proposed**. The plan's
+[constitution check](../../specs/001-insub-maintenance-operator/plan.md#constitution-check)
+distinguishes the authorized trial scope from outstanding architecture and exception reviews.
+
 The operator deploys only its own supporting infrastructure. It never creates the VMs it
-maintains; VM creation belongs to the Tuxlet CLI, which is not implemented in this checkout.
+maintains; VM creation belongs to the Tuxlet CLI. The current
+[CLI workspace](../crates/tux/README.md) provides the client foundation, not VM provisioning.
 
 ## Layout
 

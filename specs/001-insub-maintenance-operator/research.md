@@ -3,7 +3,12 @@
 Phase 0 output for [plan.md](plan.md).
 
 Each item follows the same format: Decision, Rationale, Alternatives. Items marked *experiment
-assumption* stand in for the open M1 §7 decision and are not accepted.
+assumption* originated as stand-ins for the open M1 §7 decision. The merged
+[execution](../../docs/adr/2026-12-09-maintenance-operator-execution.md),
+[plan-trust](../../docs/adr/2026-12-09-maintenance-plan-trust.md), and
+[state-and-identity](../../docs/adr/2026-12-09-maintenance-state-and-identity.md)
+ADRs now record those proposals, but remain **proposed**, not accepted. The current trial
+authorization and review gaps are recorded in [plan.md](plan.md#constitution-check).
 
 ## R1. Hosting and language *(experiment assumption)*
 
@@ -12,15 +17,14 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
   - The runbook decides on each tick whether a run is due.
 - **Rationale**:
   - Automation hosts PowerShell natively.
-  - There are no build artifacts beyond module files.
+  - The module files are packaged in a ZIP for Automation import.
   - The schedule is Azure-native, and the managed identity is first-class.
   - An hourly tick gives at most one hour of start-time jitter, which is fine for maintenance
     windows measured in hours.
   - Automation's minimum schedule interval is one hour, which fits.
 - **Alternatives**:
-  - Azure Functions with a .NET timer trigger. This allows code sharing with a future .NET core
-    (constitution III), but adds a build and deployment pipeline and a hosting plan. It is the
-    leading alternative for the real M1 §7 decision.
+  - Azure Functions with a timer trigger. This introduces a different hosting and packaging
+    path. The current client stack proposal is separate from the maintenance hosting choice.
   - Logic Apps. Poor testability for eligibility and trust logic.
   - Update Manager scheduled maintenance configurations alone. See R2.
 
@@ -42,10 +46,11 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
     verification.
   - With `IfRequired`, Update Manager reboots at the end of a long install. The session check
     would then be stale by up to the full install duration, and the hold could not be honored.
-- **Custom code justification (VIII)**: Update Manager maintenance configurations cannot hold
-  reboots for open SSH sessions, verify plan trust, honor our opt-out settings, or produce
-  per-VM audit entries in our format. The custom part is orchestration only; patching stays
-  native.
+- **Custom code justification (VIII)**: Maintenance configurations alone do not implement our
+  session-aware reboot hold, runtime plan verification, exact eligibility rules and result
+  contract. A hook-based design could add those behaviors, but would still need custom
+  coordination across schedules, events and handlers. The custom part here is orchestration
+  only; patching stays native.
 - **Alternatives**:
   - `IfRequired` reboot setting. Rejected because of the stale session check.
   - Run Command `apt-get`/`tdnf`. Per-distro custom code, and it duplicates Update Manager.
@@ -182,10 +187,10 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
 - **Rationale**:
   - Table storage is cheap, queryable from the portal, `az` CLI and PowerShell, and in the
     subscription.
-  - Deterministic keys provide idempotency (constitution V) without a separate dedupe store.
+  - Deterministic keys deduplicate inserted records without a separate deduplication store.
 - **Residual risk**:
-  - VM audit entries are append-only at the platform level: the operator cannot update or
-    delete them.
+  - The intended VM audit role permits read and insert, not update or delete. Actual
+    table-scoped enforcement remains unverified live; this is not immutable storage.
   - Run-level records in `runs` (including rejected, missed and skipped records) can still be
     updated by the operator, though not deleted, because the lock, health and progress rows
     share that table.
@@ -208,14 +213,14 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
     is the job, not the run, so two jobs working on the same run ID can tell each other apart.
   - **Lease.** `expiresAt` = now + `perVmTimeoutMinutes` + 15 minutes (60 minutes by default).
     The holder renews the lease with `If-Match` after each VM finishes, and before starting
-    each VM. A lease can therefore expire only if the holder has stopped making progress for
-    longer than any single VM can take.
+    each VM. A hung Azure call can outlive this interval; lease expiry does not prove that the
+    earlier job or its Azure operation has stopped.
   - **Acquire.** Insert the row, or replace it with `If-Match: <etag>` when the lease has
     expired. A 412 Precondition Failed means another job won the race.
   - **Results:**
     - `Acquired`: no lock, or an expired lock for a different run ID. Start a new run.
-    - `TakenOver`: an expired lock for the **same** run ID. The previous job died or was
-      unloaded, so resume this run (R9).
+    - `TakenOver`: an expired lock for the **same** run ID. Attempt application-level
+      resumption (R9); expiry alone does not establish that the earlier Azure work ended.
     - `ActiveElsewhere`: an unexpired lock for the **same** run ID held by another job. This
       tick exits without writing anything, because the run is already being worked on. This is
       the normal case for the hourly ticks during a long run.
@@ -225,13 +230,16 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
     starting new VMs, finishes the VM it is on, and exits. The new holder resumes from the
     markers.
   - **Release.** On completion the holder sets `expiresAt` = now.
-- **Rationale**: ETag optimistic concurrency is atomic in Table storage, with no extra service.
-  Keying the lock on the job, not the run ID, is what prevents two jobs from working on the
-  same VM at once. Without it, every hourly tick during a multi-hour run would "resume" in
-  parallel with the live job and could reboot a VM twice (FR-011).
+- **Rationale**: ETag conditional writes arbitrate acquisition of the lock row. Per-job holder
+  IDs keep another tick from joining a run with a live lease. They do not fence Azure side
+  effects after expiry, so the trial requires inspection of interrupted or hung jobs before
+  another job acts.
 - **Alternatives**:
   - A blob lease. Maximum 60 seconds, so it needs renewal from parallel runspaces.
-  - Automation's own job concurrency. Not exposed reliably.
+  - Automation job metadata. Microsoft documents a
+    [job-list overlap guard](https://learn.microsoft.com/en-us/azure/automation/manage-runbooks#prevent-concurrent-jobs).
+    This is not the conditional-write and per-VM progress model used here; equivalent race
+    handling and recovery would need validation.
 
 ## R9. Run identity and resumption (FR-021, SC-006)
 
@@ -251,11 +259,13 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
     never re-installed blindly.
   - A reboot is recorded with a `rebootIssuedAt` marker *before* `Restart-AzVM`. On resume, a
     marker that is present means the service verifies the reboot and does not issue another.
-- **Rationale**: This makes restarts, Automation fair-share unloads and lost responses
-  idempotent. Missed runs are never replayed, because past window occurrences are not
-  enumerated.
-- **Note**: `InstallPatches` itself is safe to repeat at the package level, since already
-  installed packages are no-ops. The unsafe step is the reboot, which the marker protects.
+- **Rationale**: Deterministic keys and markers reduce duplicate records and blind replay;
+  they do not establish complete idempotency. A restart marker can be recorded before a
+  request that is never issued. Changed windows can prevent locating the interrupted run.
+  Missed runs are not replayed because past window occurrences are not enumerated.
+- **Note**: Re-observation reduces unnecessary installation, but does not prove an earlier
+  asynchronous installation has ended. The initial trial excludes recovery and takeover
+  testing; use its stop-and-inspect controls instead.
 
 ## R10. Scale and time (FR-023, SC-010)
 
@@ -273,11 +283,15 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
     `notReached` with reason `window ended`.
   - `-MaximumDuration` for each VM is `PT45M`, taken from the plan's `perVmTimeoutMinutes`
     (default 45).
-- **Capacity**: 50 VMs at 10 in parallel is 5 waves of at most 45 minutes each, so about 3.75
-  hours in the worst case and typically under 1.5 hours.
-- **Fair share**: Automation unloads cloud jobs after 3 hours and restarts PowerShell runbooks
-  from the beginning. R9 makes that restart resume safely. The live-run guide includes a
-  forced-restart test.
+- **Capacity**: 50 VMs at 10 in parallel gives five 45-minute installation waves, or 3.75 hours
+  before assessment and reboot overhead. This is not a demonstrated capacity bound and
+  exceeds the Automation cloud-job limit. The initial trial uses only a few VMs.
+- **Fair share**: Microsoft documents that
+  [PowerShell cloud jobs are stopped and not restarted after three hours](https://learn.microsoft.com/en-us/azure/automation/automation-runbook-execution#shared-resources).
+  A later hourly tick is a new job, not a platform checkpoint or automatic continuation.
+  Application-level resumption is possible only when the run can still be located and its
+  recorded revision verified; R9's gaps remain. Forced-interruption testing belongs to the
+  broader M1 acceptance work, not the initial trial.
 - **Alternatives**:
   - Child runbooks per VM. More jobs to correlate, and no benefit at 50 VMs.
   - Hybrid worker. Adds a VM.
@@ -332,7 +346,7 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
 
 ## R14. Distribution support
 
-- **Decision**: The verified target is Ubuntu 22.04 and 24.04.
+- **Decision**: The initial trial targets Ubuntu 22.04 and 24.04; live behavior is unverified.
   - Azure Linux 3 is treated as supported only if the plan lists it *and* the live run
     confirms that `InstallPatches` works.
   - Until then, the sample plan does not list it.
@@ -355,9 +369,11 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
     data-plane records role assigned per table (R7);
   - the storage account and tables, with role assignments for the operator and readers;
   - the Automation account (PowerShell 7.4 runtime environment) with the runbook, the module,
-    the variables, and an hourly schedule linked to the runbook.
+    the variables, and an hourly schedule. Attachment to the runbook defaults off until a
+    controlled manual run succeeds. Redeploying with attachment disabled does not remove an
+    existing attachment; disable the schedule explicitly.
 
-  Every resource is tagged with:
+  Every taggable resource is tagged with:
   - `tuxlet-owner=<ownerId>`, the administrator principal responsible for the deployment;
   - `tuxlet-deployment=<id>`, the originating operation;
   - `tuxlet-component=insub-maintenance`.
@@ -396,6 +412,6 @@ assumption* stand in for the open M1 §7 decision and are not accepted.
 | Identity | UAMI `tuxlet-maint-operator`, custom role [operator-role.md](contracts/operator-role.md), plus the *Tuxlet Maintenance Records Writer* data role, implemented as two table-scoped definitions (no delete anywhere; `vmresults` read + add; `runs` read + add + update). Role names carry the deployment ID because custom role names are tenant-unique. |
 | Data boundary | Reads VM metadata and tags, update metadata and an SSH session count. Writes run and VM records to the subscription's storage account. Outbound: public GitHub (plan fetch only). No VM content, no secrets. |
 | Health signal | Health row (R12). `nextDueBy` overdue means missed. `lastRunStatus` shows the outcome. |
-| Failure modes | Plan untrusted, invalid or unavailable: no changes. Lock held by another run: skipped. Same run active in another job: the tick exits. Holder job dies: the lease expires within 60 minutes and the next tick takes over. Per-VM failed, unverified or not reached. Automation unload: resume. Storage unavailable: the run aborts before any VM change (results can't be recorded, so no action is taken). Lease renewal lost: the job starts no further VMs and ends with a warning. Parallel worker error: the job stops and the lease expires. Error text is redacted (tokens, query strings, `sig=`) before it reaches records or job output. Known residuals (implementation): an install that outlives the lease can be repeated by a takeover; a crash after the window cutoff leaves the run `inProgress` with no `notReached` rows. |
-| Recovery | Fix the cause. The next hourly tick in the window resumes, or the next window runs. No backlog replay. RTO is one maximum interval. |
-| Dependencies | Provisioning writes the attribution tags and disables `unattended-upgrades` and `AutomaticByPlatform`. The publisher protects the tag and keeps the digest index. The M1 §6.6 retention decision. Runtime modules: Az.Accounts, Az.Compute, Az.ResourceGraph and Az.Resources (`Get-AzTag` for subscription tags); confirm the Automation runtime's default Az bundle includes them. Outbound endpoints: `github.com` (git smart-HTTP `info/refs`) and `raw.githubusercontent.com`. |
+| Failure modes | Plan untrusted, invalid or unavailable: no VM changes. An active lease blocks another holder. Azure work can outlive an expired lease. Storage failure blocks work that cannot establish coordination and records; it does not undo submitted actions. PowerShell cloud jobs stop at three hours without automatic restart. VM outcomes can be failed, unverified or not reached. Error text is redacted before records or job output. See the trial procedure for interrupted-run, stale-health and unissued-restart-marker gaps. |
+| Recovery | For the trial, disable scheduling and inspect both jobs and Azure operations after interruption or a hung call. Do not start a replacement while work may still be active. A later tick can attempt R9 resumption only within the applicable window and with verifiable recorded inputs. No backlog replay or proven recovery-time objective. |
+| Dependencies | Provisioning writes attribution/setup tags and prevents independent guest patching. The publisher protects the tag and maintains the digest index. Retention remains an M1 §6.6 decision. The template explicitly imports Az.Accounts 5.5.3, Az.Compute 11.9.0, Az.ResourceGraph 1.3.0 and Az.Resources 10.2.0; validate actual import completion. Outbound plan endpoints: `github.com` (git smart-HTTP `info/refs`) and `raw.githubusercontent.com`. |

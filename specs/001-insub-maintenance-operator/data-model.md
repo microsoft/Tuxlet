@@ -106,6 +106,12 @@ This is the operator's derived view of a VM, taken from Resource Graph:
 Separate row keys mean a rejected tick and a later successful run in the same window both keep
 their own audit entries, and neither overwrites the other (FR-015).
 
+The mutability column describes application behavior, not a per-row access-control boundary.
+The operator's role can update any row in `runs` because locks, health and progress share
+that table. `vmresults` has separate intended read/insert-only permissions, still requiring
+live enforcement checks. Neither table provides immutable storage; see the
+[state and identity ADR](../../docs/adr/2026-12-09-maintenance-state-and-identity.md).
+
 - `runId` = `{subscriptionId}:{windowStartUtc:yyyyMMddTHHmmZ}`.
 - Fields:
   - `startedAt`, `endedAt`;
@@ -127,7 +133,7 @@ their own audit entries, and neither overwrites the other (FR-015).
 (tick) ──lock: Acquired──▶ inProgress (insert RK=run)
 (tick) ──lock: TakenOver (same run ID, expired lease)──▶ inProgress (resume, plan revision from RK=run)
 inProgress ──all VMs have results──▶ completed (If-Match replace)  [terminal]
-inProgress ──job unloaded / crashed──▶ inProgress (lease expires; next tick takes over)
+inProgress ──job stopped / crashed──▶ inProgress (a later tick may attempt takeover)
 inProgress ──window ends──▶ completed (unstarted VMs = notReached)
 (gap detected at start: lastSuccess + maxInterval < windowStart) ──▶ one `missed` record   [terminal, RK=missed]
 (trust fails, any tick) ──▶ rejected | unavailable  [terminal, RK=trust, zero VM changes]
@@ -204,7 +210,13 @@ rebooting ──re-assess fails──▶ unverified(rebootStatus=rebooted)      
 ```
 
 **Resume rules (R9)**. These apply only after `TakenOver`. The run uses the plan revision
-recorded in its `run` record, re-verified against that revision's digest index:
+recorded in its `run` record, re-verified against that revision's digest index.
+
+These are application-level recovery mechanisms, not Automation checkpoints or proof of
+safe recovery from every interruption. A hung Azure operation can outlive the lease and a
+restart marker can exist without an issued restart. The
+[initial trial](../../src/insub-maintenance/INTEGRATION-TRIAL.md) therefore keeps inputs fixed
+and requires inspection rather than exercising takeover.
 
 - If a final row exists, do nothing.
 - If the marker is `install` or `assess`, re-enter at `assessing`. Do not install blindly; if

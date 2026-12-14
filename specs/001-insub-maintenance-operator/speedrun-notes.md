@@ -5,6 +5,12 @@ On 2026-12-08 the requesting human authorized its technology choices for main an
 [initial integration trial](../../src/insub-maintenance/INTEGRATION-TRIAL.md).
 The experiment-only restrictions and gate results below describe the original run.
 
+**Current correction (2026-12-14):** The merged maintenance ADRs remain proposed; see
+[plan.md](plan.md#architecture-alignment) for alignment and review status. The historical
+restart-after-unload assumption below was incorrect for PowerShell cloud jobs: they stop
+at the three-hour limit without automatic restart. [Research R10](research.md#r10-scale-and-time-fr-023-sc-010)
+records the corrected behavior; the trial does not claim recovery or 50-VM capacity.
+
 Branch `exp/m1-insub-speedrun`, forked from tag `insub-spec-clean` (`921d549`). This branch tests
 how far the Spec Kit flow can carry the M1 In-sub maintenance operator toward implementation.
 Nothing here is an accepted decision. The clean spec on `dev/m1-insub-service-spec` remains the
