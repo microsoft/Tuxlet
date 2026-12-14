@@ -194,16 +194,14 @@ Report a mixed rollout as partial, never fleet success.
 
 ### Rollback
 
-Retain the previous verified release, dependency set and configuration revision.
-An administrator requests rollback by pausing channel following and pinning that
-exact previously verified release. Rollback uses the same verification, fencing
-and activation checks as an update.
-Do not infer rollback from a mutable tag moving backward.
+The Tuxlet team rolls back a channel by pointing it to a previous immutable
+release. Subscriptions following that channel automatically apply the selected
+release, even if its version is older than the installed version. The updater
+does not need a separate rollback operation or state.
 
-Check backward compatibility with current configuration and stored maintenance
-records first. A release requiring an irreversible state migration cannot promise
-automatic rollback; keep maintenance disabled and require a reviewed recovery
-procedure. This proposal does not authorize state migrations.
+Before republishing an older release to a channel, the Tuxlet team must verify
+that it can read the configuration and maintenance records left by the newer
+release. This proposal does not authorize state migrations.
 
 Reverting runbook code does not undo installed VM packages, completed restarts or
 other guest mutations. Preserve audit records and reconcile interrupted work;
