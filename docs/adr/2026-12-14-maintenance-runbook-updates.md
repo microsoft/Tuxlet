@@ -18,8 +18,8 @@ Neither was accepted. This ADR addresses that choice for
 The [execution proposal](2026-12-09-maintenance-operator-execution.md) uses Azure
 Automation for scheduling and job management. This ADR preserves that direction;
 it does not replace maintenance execution, change reboot policy, or approve the
-other maintenance ADRs. Azure-native job management does not select cloud-sandbox
-execution; worker packaging and job targeting depend on the open network decision.
+other maintenance ADRs. The current network proposal retains Automation cloud
+jobs while evaluating additional storage controls; compatibility remains open.
 
 ## Decision Drivers
 
@@ -111,32 +111,32 @@ administrator approval through the bootstrap path.
 
 ### Unresolved execution, network and identity dependencies
 
-The [#31 network-boundary proposal](https://github.com/microsoft/Tuxlet/issues/31)
-recommends an extension-based Hybrid Runbook Worker for private Table access.
-That recommendation is not accepted. Microsoft Learn's
-[Private Link limitations](https://learn.microsoft.com/en-us/azure/automation/how-to/private-link-security#limitations)
-state that Automation cloud jobs cannot access private-endpoint-secured resources.
-Its [Hybrid Worker guidance](https://learn.microsoft.com/en-us/azure/automation/automation-hrw-run-runbooks#plan-for-azure-services-protected-by-firewall)
-also rules out a trusted-Microsoft-services firewall bypass for Automation.
-An Automation private endpoint alone does not give a cloud job a private Table route.
+The revised [#31 proposal in PR #36](https://github.com/microsoft/Tuxlet/pull/36)
+retains Automation cloud jobs and evaluates Storage Network Security Perimeter
+(NSP) with a hosting-subscription inbound rule. This supersedes that proposal's
+initial Hybrid Worker/private-endpoint recommendation. No new worker packaging
+or worker-group targeting is requested from this update path.
 
-Before implementing this update path, the human execution/network decision must
-establish the execution target. If Hybrid Workers are selected, the release
-contract must include compatible worker runtime, extension and module packaging,
-explicit worker-group job targeting, and verification on every eligible worker.
-Activation, rollback and per-job version reporting must cover that complete
-deployment unit, not only the runbook published in the Automation account.
-Do not silently redirect failed worker jobs to a cloud sandbox or widen networking.
+The #31 proposal cites documentation supporting Table HTTPS operations and
+subscription-based NSP rules, but actual Automation cloud-job/UAMI attribution
+and Table compatibility remain unverified. NSP is an additional boundary on the
+public endpoint, not private connectivity or operator-only admission. No
+private-only policy, mandatory public-path exception or accepted NSP design is
+implied here.
 
-The [managed-identity guidance](https://learn.microsoft.com/en-us/azure/automation/automation-hrw-run-runbooks#use-runbook-authentication-with-managed-identities)
-does not support an Automation account's user-assigned managed identity on a
-Hybrid Worker. It describes an account system-assigned identity or, subject to
-account identity configuration, a worker VM identity. Therefore, preserving the
-operator's separate role does not prove its proposed UAMI remains usable.
-[#32](https://github.com/microsoft/Tuxlet/issues/32) must reconcile identity
-selection and precedence, including effective separation from the updater.
-Neither switching identity nor sharing one is authorized here. These are blocking
-design dependencies, not accepted changes or live compatibility evidence.
+Before implementation, coordinate the selected identity's attachment and effective
+permissions with [#32](https://github.com/microsoft/Tuxlet/issues/32), including
+separation from the updater. Determine whether any proposed updater record access
+needs separate admission under the eventual storage boundary; do not assume the
+operator's allowance admits the updater or grant operator credentials to it.
+Artifact distribution and release verification must also remain compatible with
+the reviewed execution and network configuration.
+
+If NSP proves incompatible, return the specific limitation for human review.
+Do not silently weaken controls, change identity types or introduce a Hybrid
+Worker. A later hosting change would require separate packaging, job-targeting
+and identity review. These are unresolved design and compatibility gates, not
+accepted changes, deployment approval or live evidence.
 
 ### Version selection and rollout
 
