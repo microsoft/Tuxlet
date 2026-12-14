@@ -18,8 +18,8 @@ Neither was accepted. This ADR addresses that choice for
 The [execution proposal](2026-12-09-maintenance-operator-execution.md) uses Azure
 Automation for scheduling and job management. This ADR preserves that direction;
 it does not replace maintenance execution, change reboot policy, or approve the
-other maintenance ADRs. The current network proposal retains Automation cloud
-jobs while evaluating additional storage controls; compatibility remains open.
+other maintenance ADRs. Storage controls and execution identity remain separate
+design choices; this update path does not select them.
 
 ## Decision Drivers
 
@@ -51,21 +51,22 @@ silently assume a platform-only role or automatic customer consent.
 ### Subscription-local updater
 
 An administrator bootstraps a local updater, its identity and trusted release
-configuration. An Azure-native scheduled job checks the locally approved desired
-release and applies it in that subscription only. A central publisher distributes
-release artifacts, not Azure deployment credentials.
+configuration, including an update channel. An Azure-native scheduled job checks
+that channel and automatically applies its release in that subscription only.
+A central publisher distributes release artifacts, not Azure deployment credentials.
 
 This preserves local revocation and contains Azure write authority within each
 subscription. It adds a privileged component with its own packaging, health,
 compatibility and recovery needs. Publisher compromise can still affect every
-subscription that approves a malicious release. Local execution is not an
+subscription following a compromised channel. Local execution is not an
 independent code review or proof of artifact authenticity.
 
 ## Decision Outcome
 
-**Proposed choice:** a subscription-local updater consuming explicit,
-administrator-approved immutable releases. Prefer this over a permanently
-authorized central pipeline because it avoids platform standing write access.
+**Proposed choice:** a subscription-local updater automatically following an
+administrator-selected update channel. Each channel points to an immutable
+release. Prefer this over a permanently authorized central pipeline because it
+avoids platform standing write access.
 The team must approve or reject this recommendation; no human outcome is recorded.
 
 The following sections describe proposed behavior, not implemented guarantees.
@@ -80,12 +81,15 @@ or obtain a separately approved, bounded exception.
   metadata from public-ready infrastructure. It has no deployment role in enrolled
   subscriptions. A release manifest identifies its commit, content digests,
   runtime, dependencies and supported configuration/state-contract versions.
-- **Subscription administrator:** approves the artifact source and exact release
-  manifest digest through local configuration. A mutable `latest` tag, channel or
-  maintenance-plan tag is not execution approval. Fetching a manifest and digest
-  together from an untrusted source does not establish trust. The initial proposal
-  uses an administrator-pinned digest; signing and key rotation need a separate
-  design before replacing that approval boundary.
+  The publisher controls which release each channel offers.
+- **Subscription administrator:** approves the HTTPS artifact source and selects
+  a channel locally. This delegates approval of subsequent releases on that
+  channel to its publisher; it does not require approval of every release.
+  Only the administrator can change the trusted source or channel, pause updates,
+  or pin an exact release. Fetching content and digests from the same source
+  checks consistency, not independent publisher approval. A compromised publisher
+  can serve malicious code with matching digests. This residual risk needs human
+  acceptance; signing with a separate trust root would require additional design.
 - **Updater:** uses its own subscription-local identity, separate from the
   maintenance operator, developer, setup and support actors. Limit writes to
   designated Automation runbooks, their required dependencies and schedule
@@ -100,74 +104,66 @@ or obtain a separately approved, bounded exception.
 The administrator must review exact Azure actions and resource scopes, including
 whether dependency updates could affect other runbooks. Use dedicated resources
 where necessary to avoid a shared Automation account becoming a wider boundary.
-Permission mapping remains coordinated with the
-[identity inventory follow-up](https://github.com/microsoft/Tuxlet/issues/32);
-this ADR does not approve that inventory or any broad built-in role.
+This ADR does not approve any broad built-in role.
 
 The administrator owns bootstrap, disablement, permission revocation and recovery
 of a broken updater. The normal maintenance-release path cannot update the updater
 itself or its trust configuration. An updater upgrade requires separate
 administrator approval through the bootstrap path.
 
-### Unresolved execution, network and identity dependencies
+### Integration boundary
 
-The revised [#31 proposal in PR #36](https://github.com/microsoft/Tuxlet/pull/36)
-retains Automation cloud jobs and evaluates Storage Network Security Perimeter
-(NSP) with a hosting-subscription inbound rule. This supersedes that proposal's
-initial Hybrid Worker/private-endpoint recommendation. No new worker packaging
-or worker-group targeting is requested from this update path.
-
-The #31 proposal cites documentation supporting Table HTTPS operations and
-subscription-based NSP rules, but actual Automation cloud-job/UAMI attribution
-and Table compatibility remain unverified. NSP is an additional boundary on the
-public endpoint, not private connectivity or operator-only admission. No
-private-only policy, mandatory public-path exception or accepted NSP design is
-implied here.
-
-Before implementation, coordinate the selected identity's attachment and effective
-permissions with [#32](https://github.com/microsoft/Tuxlet/issues/32), including
-separation from the updater. Determine whether any proposed updater record access
-needs separate admission under the eventual storage boundary; do not assume the
-operator's allowance admits the updater or grant operator credentials to it.
-Artifact distribution and release verification must also remain compatible with
-the reviewed execution and network configuration.
-
-If NSP proves incompatible, return the specific limitation for human review.
-Do not silently weaken controls, change identity types or introduce a Hybrid
-Worker. A later hosting change would require separate packaging, job-targeting
-and identity review. These are unresolved design and compatibility gates, not
-accepted changes, deployment approval or live evidence.
+Before deployment, verify artifact access and updater record access under the
+selected execution identity and network controls. Do not assume the operator's
+permissions or storage admission also apply to the updater. This ADR does not
+require a particular storage perimeter or a Hybrid Worker. An incompatibility
+requires explicit review, not silently widened permissions or network access.
 
 ### Version selection and rollout
 
-Each subscription stores an explicit desired release, manifest digest and
-configuration revision. Maintenance policy remains independently governed by the
+The administrator selects an update channel, such as `stable` or `preview`, once.
+The local updater polls that channel and automatically installs compatible
+releases without per-release administrator approval. These channel names are
+examples, not a required channel catalog. An administrator can pause updates,
+switch channels or pin a release instead of following a channel.
+
+Each update attempt resolves the selected channel to one immutable release and
+manifest digest, records them with the local configuration revision, and uses
+those exact bytes throughout the attempt. If the publisher advances the channel,
+the new release applies to a subsequent attempt, not an update already in progress.
+Maintenance policy remains independently governed by the
 [plan-trust proposal](2026-12-09-maintenance-plan-trust.md). A code update must not
 move the plan pin, widen VM eligibility or change reboot policy.
 
-Before any writes, the updater verifies source, digest, manifest compatibility
-and dependencies. Missing, mismatched or unavailable content blocks the update;
+Before any writes, the updater verifies the configured HTTPS source, content
+digests, manifest compatibility and dependencies. Missing, mismatched or
+unavailable content blocks the update;
 it does not select another release. Previously verified code can continue only
 if it is not administratively disabled and remains eligible under its own
 plan-verification and maintenance checks. No unverified cached plan is introduced.
 
-The release owner proposes an explicit set of opt-in subscriptions in each wave.
-Administrators approve desired releases locally; publishing a candidate alone
-does not advance them. If automated fleet promotion is later required, its
-authorization protocol needs review rather than silently granting the publisher
-access to those local selections.
+Rollout proceeds by promoting a tested immutable release between channels, not
+by selecting individual customer subscriptions. For example, the publisher can
+offer a release on `preview`, then promote the same release to `stable` after
+reviewing test evidence. Subscriptions following each channel pick it up on their
+next successful check, subject to compatibility and safe activation. They need
+not update simultaneously, and the publisher needs no subscription inventory or
+Azure write access. No fleet-wide atomic update or central reporting service is
+assumed.
 
-Begin with a disposable canary subscription and a maintenance-disabled staging
-check. Advance only after recorded deployment verification and an authorized
-maintenance observation. Initial waves require explicit human promotion; a
-failed or unknown target holds further promotion. No fleet-wide atomic update or
-mandatory fleet-wide reporting service is assumed.
+Before broad channel promotion, validate the release in disposable subscriptions,
+including deployment verification and an authorized maintenance observation.
+If that validation fails or remains inconclusive, hold promotion. Publishing to
+a channel delegates deployment timing to the enrolled local updaters; it does
+not require each administrator to approve the release again.
 
 ### Activation, partial failure and recovery
 
 Serialize update attempts per subscription using durable operation identity and
 conditional coordination. Bind each attempt to its desired configuration revision.
-A changed desired revision invalidates activation of the older candidate.
+A changed local channel, pin or pause setting invalidates activation under the
+older configuration. Movement of the channel's release pointer alone does not
+change the immutable candidate already being applied.
 
 Prepare and verify the complete candidate before enabling it. Fence new
 maintenance starts while switching versions, then inspect active Automation jobs
@@ -193,8 +189,9 @@ Report a mixed rollout as partial, never fleet success.
 ### Rollback
 
 Retain the previous verified release, dependency set and configuration revision.
-An administrator requests rollback by selecting that exact approved release;
-rollback uses the same verification, fencing and activation checks as an update.
+An administrator requests rollback by pausing channel following and pinning that
+exact previously verified release. Rollback uses the same verification, fencing
+and activation checks as an update.
 Do not infer rollback from a mutable tag moving backward.
 
 Check backward compatibility with current configuration and stored maintenance
@@ -213,8 +210,9 @@ and an inspectable health signal in the hosting subscription, readable only by
 authorized administrators and support readers. Do not assume the operator's
 proposed Table permissions are suitable for the updater's records.
 
-Report desired release, observed published release and digests, configuration
-revision, previous release, operation/job identifiers, stage, timestamps and last
+Report selected channel or pin, paused status, last resolved desired release,
+observed published release and digests, configuration revision, previous release,
+operation/job identifiers, stage, timestamps and last
 error. Track the release actually started by each maintenance job separately from
 the currently published release. A last-successful check is not current evidence:
 show stale, missing or unreadable observations as unknown, and report mismatches
@@ -244,8 +242,9 @@ reconcile the maintenance operator's Spec Kit artifacts through their human revi
 gates and link the approved implementation and validation work from #30. Do not
 create a parallel behavioral spec or mirror individual pilot tasks into Issues.
 
-Validation should cover tampered artifacts, denied permissions, incompatible
-dependencies, concurrent updaters, changed desired versions, active maintenance,
+Validation should cover automatic channel updates, pauses and pins, publisher
+channel changes during an attempt, tampered artifacts, denied permissions,
+incompatible dependencies, concurrent updaters, local configuration changes, active maintenance,
 lost publish responses, interrupted activation, stale reporting and compatible
 rollback. Controlled Azure trials must prove actual permission denials, artifact
 read-back, job fencing, per-job release attribution and recovery in at least two
@@ -254,7 +253,5 @@ reconcile test resources and grants.
 
 Live work requires separate subscription, spending and test-plan approvals under
 the [M1 gates](../internal/roadmap/tdcv2-milestone-1.md#5-exit-criteria).
-[Reboot policy](https://github.com/microsoft/Tuxlet/issues/29),
-[storage networking](https://github.com/microsoft/Tuxlet/issues/31) and
-[identity inventory](https://github.com/microsoft/Tuxlet/issues/32) remain separate,
-unaccepted follow-ups. This document approves none of them and claims no M1 exit.
+This document approves neither deployment nor unrelated design choices and
+claims no M1 exit.
