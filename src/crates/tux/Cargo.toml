@@ -1,0 +1,30 @@
+[package]
+name = "tux"
+description = "Tuxlet command-line client and its core library."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Core business logic. The `tux` binary depends on it, never the reverse.
+[lib]
+name = "tuxlet_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tux"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[dev-dependencies]
+tempfile = "3"

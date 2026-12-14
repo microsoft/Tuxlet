@@ -1,0 +1,78 @@
+name: PR size reminder
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  pull-requests: read
+  issues: write
+
+concurrency:
+  group: pr-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const marker = '<!-- pr-size-reminder -->';
+            const limit = 400;
+            const lockfiles = new Set([
+              'Cargo.lock', 'package-lock.json', 'packages.lock.json',
+              'pnpm-lock.yaml', 'yarn.lock', 'go.sum',
+            ]);
+            const excluded = (path) => {
+              const name = path.split('/').pop();
+              return lockfiles.has(name) ||
+                /\.generated\.[^/]+$/i.test(name) ||
+                /\.g\.cs$/i.test(name);
+            };
+
+            const { data: pr } = await github.rest.pulls.get({
+              owner, repo, pull_number: issue_number,
+            });
+            let body;
+            let shouldPost;
+            if (pr.changed_files > 3000) {
+              core.warning('Cannot calculate PR size: GitHub returns at most 3,000 changed files.');
+              body = `${marker}\nUnable to calculate this PR's size: GitHub's API returns at most 3,000 changed files. Please consider splitting it into smaller, independently reviewable PRs where practical.`;
+              shouldPost = true;
+            } else {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner, repo, pull_number: issue_number, per_page: 100,
+              });
+              if (files.length !== pr.changed_files) {
+                throw new Error('Changed-file count differs from the PR metadata; retry the workflow.');
+              }
+              const lines = files.filter((file) => !excluded(file.filename))
+                .reduce((sum, file) => sum + file.additions + file.deletions, 0);
+              shouldPost = lines > limit;
+              if (shouldPost) {
+                body = `${marker}\nThis PR changes **${lines} lines** (additions plus deletions, excluding designated lockfiles and generated files). Consider splitting it into smaller, independently reviewable PRs where practical. Larger changes are fine when splitting would make the work harder to review.`;
+              } else {
+                body = `${marker}\nThis PR now changes **${lines} lines**, within the ${limit}-line guideline (excluding designated lockfiles and generated files).`;
+              }
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number, per_page: 100,
+            });
+            const existing = comments.find((comment) =>
+              comment.user?.login === 'github-actions[bot]' &&
+              comment.user?.type === 'Bot' &&
+              comment.body?.includes(marker));
+            if (existing) {
+              if (existing.body !== body) {
+                await github.rest.issues.updateComment({
+                  owner, repo, comment_id: existing.id, body,
+                });
+              }
+            } else if (shouldPost) {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }

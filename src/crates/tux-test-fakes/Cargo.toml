@@ -1,0 +1,22 @@
+[package]
+name = "tux-test-fakes"
+description = "Test-only process doubles for Tuxlet. Never packaged or released."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "tux-fake-az"
+path = "src/tux-fake-az.rs"
+
+[dependencies]
+serde_json = "1.0"
+
+[dev-dependencies]
+tempfile = "3"

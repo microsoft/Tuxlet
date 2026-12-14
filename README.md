@@ -24,10 +24,12 @@ Read each design and ADR's status before treating it as an accepted decision.
 
 - **Understand the proposed system:** read the
   [architecture overview](docs/internal/tuxlet-architecture.md) and
-  [client architecture proposal](docs/internal/tuxlet-client-architecture-proposal.md).
+  [client architecture design](docs/internal/tuxlet-client-architecture-design.md).
 - **Explore the developer experience:** choose a [demo](demos/README.md).
   Each demo has its own setup and run instructions; there is no product-wide
   installation procedure yet.
+- **Build the CLI:** the product `tux` CLI lives in [src/crates/tux](src/crates/tux/README.md).
+  From the repository root, run `cargo test --workspace --locked`.
 - **Define behavior for implementation:** follow the
   [behavioral specification workflow](docs/specs/README.md).
 - **Contribute:** start with [CONTRIBUTING.md](CONTRIBUTING.md).
