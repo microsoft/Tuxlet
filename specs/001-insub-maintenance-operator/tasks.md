@@ -708,7 +708,7 @@ and `Missed=$true`. `Get-MaintenanceRunReport` lists per-VM outcomes with reason
   - the Automation variables from contracts/admin-settings.md;
   - an hourly schedule and a job schedule linking it to the runbook.
 
-  Every resource is tagged `tuxlet-owner=<ownerId>` (a required parameter), 
+  Every resource is tagged `tuxlet-owner=<ownerId>` (a required parameter),
   `tuxlet-deployment=<deploymentId>` and `tuxlet-component=insub-maintenance`. This covers
   constitution VII: owner and originating operation. There are no network resources and no
   public IP. Support reader access is **not** created here; it is time-bound and out of band
