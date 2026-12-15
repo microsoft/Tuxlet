@@ -1,0 +1,27 @@
+// Example parameters for main.bicep. Placeholders only: copy to main.bicepparam (not committed)
+// and replace every <...> value before any authorized deployment.
+using 'main.bicep'
+
+// Entra object ID of the responsible administrator (tuxlet-owner tag).
+param ownerId = '<owner-entra-object-id>'
+
+// Originating deployment ID (maximum 34 characters; tag and DeploymentId variable).
+param deploymentId = 'tuxlet-m1-test'
+
+param location = '<azure-region>'
+
+// Administrators who get Storage Table Data Reader on the operator storage account.
+param adminPrincipalIds = [
+  '<admin-entra-object-id>'
+]
+
+param moduleContentUri = 'https://<content-host>/<immutable-version>/Tuxlet.Maintenance.zip'
+param runbookContentUri = 'https://<content-host>/<immutable-version>/Start-TuxletMaintenance.ps1'
+
+param planRepo = 'contoso/tuxlet-plans'
+param planTag = 'maintenance-stable'
+param planPath = 'plans/linux-patching.json'
+param digestIndexPath = 'plans/digests.json'
+
+// Attach the schedule only after package imports, RBAC propagation and a manual tick pass.
+param scheduleEnabled = false

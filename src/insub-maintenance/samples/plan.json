@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "planId": "linux-patching-m1",
+  "maxIntervalDays": 7,
+  "defaultWindow": { "dayOfWeek": "Sat", "startUtc": "02:00", "durationHours": 4 },
+  "updateClasses": ["Critical", "Security"],
+  "supportedOs": [
+    { "publisher": "Canonical", "offer": "0001-com-ubuntu-server-jammy", "skuPattern": "22_04-lts*" },
+    { "publisher": "Canonical", "offer": "ubuntu-24_04-lts", "skuPattern": "server*" }
+  ],
+  "perVmTimeoutMinutes": 45,
+  "rebootPolicy": "ifRequiredUnlessSession"
+}

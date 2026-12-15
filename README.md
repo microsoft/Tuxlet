@@ -11,6 +11,10 @@ architecture proposals, architectural decision records (ADRs), and runnable
 client mocks, not a production-ready VM orchestration service. The mocks use
 simulated data and do not provision Azure resources.
 
+The [M1 maintenance operator](src/insub-maintenance/README.md) is available for an
+initial integration trial. It maintains existing VMs; it does not provision them.
+Its Azure behavior and full M1 acceptance remain unproven.
+
 The [roadmap proposal in PR #11](https://github.com/microsoft/Tuxlet/pull/11)
 describes a staged delivery approach and milestone acceptance criteria. It is
 under review.
