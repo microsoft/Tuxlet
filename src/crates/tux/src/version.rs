@@ -1,7 +1,6 @@
 use serde::Serialize;
 
-/// Version of the machine-readable (`--output json`) contract. Increment on
-/// any incompatible change to JSON output.
+/// Increment on incompatible changes to JSON results, errors, or exit codes.
 pub const OUTPUT_PROTOCOL: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

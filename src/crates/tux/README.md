@@ -6,6 +6,34 @@ binary depends on the library; the library never depends on the binary.
 
 Behavior: [CLI workspace, build checks, and Azure test harness](../../../docs/specs/cli-workspace-foundation.md).
 
+## CLI contract
+
+Run `tux help` for available commands or `tux help version` for command help.
+Text is the default. Use `--output json` or `--output=json` before or after
+the command to get one JSON object.
+
+For the extension compatibility check, run `tux version --output json`.
+On success, compare the integer `outputProtocol` with the protocols the
+extension supports. The `version` string identifies the CLI release, not
+protocol compatibility. Example:
+
+```json
+{"version":"0.1.0","outputProtocol":1}
+```
+
+In JSON mode, `--version` and `-V` return the same object. `help`, `--help`,
+and `-h` return the help text as `{"help":"..."}`.
+
+| Exit | Meaning | stdout | stderr in JSON mode |
+| --- | --- | --- | --- |
+| 0 | Success | Result | Empty |
+| 1 | Runtime failure | No result | `{"error":{"code":"runtime_error","message":"..."}}` |
+| 2 | Invalid command or arguments | Empty | `{"error":{"code":"usage_error","message":"..."}}` |
+
+Check the exit code before reading stdout. Use `error.code` for program logic;
+`error.message` and help text are for display and can change. Breaking changes
+to JSON fields or exit codes require a new `outputProtocol`.
+
 ## Rust conventions
 
 - Use named module entry files such as `azure.rs`, with child modules in the
