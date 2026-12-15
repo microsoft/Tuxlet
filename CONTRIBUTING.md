@@ -46,6 +46,5 @@ To preview from the repository root, run
 `python -m http.server 8000 --bind 127.0.0.1 --directory pages` and open
 <http://127.0.0.1:8000/>.
 
-To publish, a maintainer selects **GitHub Actions** as the source in
-**Settings > Pages** once, then runs **Publish Tuxlet site** from `main`
-in the **Actions** tab for each update. Only `pages/` is published.
+GitHub Pages automatically publishes from the root of `main`. After a merge,
+the site is available under `pages/` relative to the repository's Pages URL.
