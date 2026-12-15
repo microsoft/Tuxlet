@@ -189,6 +189,9 @@ any live compatibility trial. Record its design revision, subscription and
 resource scope, identities, test operations, owner, costs, disposable data,
 schedule state, stop conditions and cleanup.
 
+Before a live trial, confirm that perimeter-denial diagnostics are available
+through an approved logging path, independently of Table authorization failures.
+
 Proposed future checks, **not results**:
 
 - Capture the deployed revision, actual cloud-job target and identity,
