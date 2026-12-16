@@ -34,6 +34,42 @@ Check the exit code before reading stdout. Use `error.code` for program logic;
 `error.message` and help text are for display and can change. Breaking changes
 to JSON fields or exit codes require a new `outputProtocol`.
 
+## Select a context and check sign-in
+
+A context names one Azure tenant and subscription. Replace `TENANT_ID` and
+`SUBSCRIPTION_ID` with their GUIDs. The first three commands work offline:
+
+```shell
+tux configure --context dev --tenant TENANT_ID --subscription SUBSCRIPTION_ID
+tux context list
+tux context use dev
+```
+
+`configure` saves the context but does not select it. `context use` saves
+your selection, which `context list` marks with `*`. Changing either ID of
+the selected context clears the selection. Names are case-sensitive.
+
+Tuxlet stores names, IDs and the selection in `~/.tuxlet/config.json`
+(`%USERPROFILE%\.tuxlet\config.json` on Windows). To use a different file,
+pass `--config PATH` on each command. Azure CLI manages credentials separately.
+
+Install Azure CLI and sign in with `az login --tenant TENANT_ID`. Then run:
+
+```shell
+tux auth status
+tux doctor --context dev --output json
+```
+
+`--context NAME` overrides the saved selection for one check. Without either
+an explicit name or a saved selection, both checks stop, even if only one
+context exists. Neither uses nor changes the Azure CLI default subscription.
+
+`auth status` shows the signed-in identity and scope. `doctor` reports the
+configuration, Azure CLI and sign-in checks. Both verify the tenant and enabled
+subscription, then ask Azure CLI to verify sign-in without returning a token
+to Tuxlet. They stop at the first failure and do not change Azure resources
+or verify permission to create them.
+
 ## Rust conventions
 
 - Use named module entry files such as `azure.rs`, with child modules in the
