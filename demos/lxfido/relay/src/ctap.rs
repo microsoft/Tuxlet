@@ -19,6 +19,7 @@ pub const CTAP_INVALID_COMMAND: u8 = 0x01;
 pub const CTAP_INVALID_PARAMETER: u8 = 0x02;
 pub const CTAP_INVALID_LENGTH: u8 = 0x03;
 pub const CTAP_KEEPALIVE_CANCEL: u8 = 0x2d;
+pub const CTAP_OPERATION_DENIED: u8 = 0x27;
 pub const CTAP_OTHER: u8 = 0x7f;
 
 // Answered locally for every authenticatorGetInfo. Without maxCredentialCountInList

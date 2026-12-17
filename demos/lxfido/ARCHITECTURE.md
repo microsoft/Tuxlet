@@ -6,20 +6,24 @@ redirection, so the user approves it with the authenticator on the client PC.
 
 ## Request path
 
-```text
-Linux host (xrdp session)                                    RDP client
-─────────────────────────                                    ──────────
-browser / libfido2
-   │  CTAPHID over /dev/hidrawN
-kernel UHID device "lxfido FIDO"
-   │  /dev/uhid, owned by the broker
-lxfido-uhid-broker@  (root, one instance per connection)
-   │  /run/lxfido-uhid-broker.sock, 64-byte HID reports
-lxfido-relay  (session user, started by XDG autostart)
-   │  /run/xrdp/sockdir/xrdpapi_<display>
-xrdp-chansrv ──── WebAuthN_Channel (dynamic virtual channel) ────►  WebAuthn redirection
-                                                                    (Windows Hello, phone,
-                                                                     security key)
+```mermaid
+flowchart TB
+    subgraph host["Linux host (xrdp session)"]
+        app["browser / libfido2"]
+        dev["kernel UHID device<br/>&quot;lxfido FIDO&quot;"]
+        broker["lxfido-uhid-broker@<br/>(root, one instance per connection)"]
+        relay["lxfido-relay<br/>(session user, started by XDG autostart)"]
+        chansrv["xrdp-chansrv"]
+    end
+    subgraph client["RDP client"]
+        webauthn["WebAuthn redirection<br/>(Windows Hello, phone, security key)"]
+    end
+
+    app -- "CTAPHID over /dev/hidrawN" --> dev
+    dev -- "/dev/uhid, owned by the broker" --> broker
+    broker -- "/run/lxfido-uhid-broker.sock<br/>64-byte HID reports" --> relay
+    relay -- "/run/xrdp/sockdir/xrdpapi_&lt;display&gt;" --> chansrv
+    chansrv -- "WebAuthN_Channel<br/>(dynamic virtual channel)" --> webauthn
 ```
 
 | Component | Runs as | Responsibility |
@@ -99,9 +103,15 @@ CBOR. After a non-zero HRESULT, more bytes of that reply may still be in
 flight. The relay therefore drops the channel and the device, then reconnects
 as it does after a disconnect.
 
-A CTAPHID CANCEL ends the request on the Linux side, but the client's prompt
-stays open. The relay ignores the late reply and forwards no new request until
-it arrives.
+A CTAPHID CANCEL ends the request on the Linux side. The relay then opens a
+second `WebAuthN_Channel` and sends an MS-RDPEWA cancel naming the request's
+cancellation ID. In testing, Windows closed its security-key and phone (QR
+code) prompts in response, but not the "choose where to sign in" picker it
+shows first when several options are available. That picker stays open until
+the user dismisses it or it times out, and the relay forwards no new request
+meanwhile. Either way, Windows ends the request with `ERROR_CANCELLED`, which
+the relay drops for a cancelled request or reports to the Linux client as
+`CTAP2_ERR_OPERATION_DENIED`.
 
 ## Effect on other HID and FIDO devices
 

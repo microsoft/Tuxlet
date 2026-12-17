@@ -34,9 +34,53 @@ const HID_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(1);
 struct Operation {
     cid: u32,
     id: u64,
+    ids: rdpewa::OperationIds,
     deadline: Instant,
     next_keepalive: Instant,
     discard: bool,
+}
+
+impl Operation {
+    // Stops answering the HID client and asks the RDP client to close its prompt. The
+    // reply to the original request still arrives on the main channel and is dropped.
+    fn abandon(&mut self, display: u32, reason: &str) {
+        self.discard = true;
+        eprintln!("proxy_abandoned id={} reason={reason}", self.id);
+        let (id, ids) = (self.id, self.ids);
+        thread::spawn(move || match send_cancel(display, &ids) {
+            Ok(()) => eprintln!("proxy_cancel id={id} result=ok"),
+            Err(error) => eprintln!("proxy_cancel id={id} result=\"{error}\""),
+        });
+    }
+}
+
+// Sends a cancel on its own WebAuthN_Channel instance so that its reply can't
+// interleave with the reply to the request it cancels.
+fn send_cancel(display: u32, ids: &rdpewa::OperationIds) -> io::Result<()> {
+    let mut stream = rdpewa::open(display)?;
+    send_request(&mut stream, &rdpewa::cancel_request(ids)?)?;
+    let mut receiver = rdpewa::Receiver::default();
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    loop {
+        let ready = poll_one(&stream, PollFlags::IN, deadline)?;
+        if !ready.contains(PollFlags::IN) {
+            return Err(if ready.contains(PollFlags::HUP) {
+                io::ErrorKind::UnexpectedEof.into()
+            } else {
+                timed_out("no reply to WebAuthN_Channel cancel")
+            });
+        }
+        match receiver.read(&mut stream, rdpewa::Expect::Empty) {
+            Ok(None) => (),
+            Ok(Some(rdpewa::Response::Done)) => return Ok(()),
+            Ok(Some(rdpewa::Response::Hresult(code))) => {
+                return Err(io::Error::other(format!("HRESULT 0x{code:08X}")))
+            }
+            Ok(Some(_)) => return Err(ctap::invalid("unexpected reply to cancel")),
+            Err(error) if retryable(&error) => (),
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 struct Channel {
@@ -91,19 +135,23 @@ impl Channel {
         }
     }
 
-    fn send_ctap(&mut self, id: u64, message: &[u8]) -> io::Result<bool> {
-        let message = match rdpewa::CtapRequest::parse(message) {
+    fn send_ctap(&mut self, id: u64, message: &[u8]) -> io::Result<Option<rdpewa::OperationIds>> {
+        let (message, ids) = match rdpewa::CtapRequest::parse(message) {
             Ok(request) => {
                 eprintln!("request_detail id={id} {}", request.describe());
-                rdpewa::webauthn_request(&request, ctap::OPERATION_TIMEOUT_MS)?
+                let ids = rdpewa::OperationIds::new()?;
+                (
+                    rdpewa::webauthn_request(&request, ctap::OPERATION_TIMEOUT_MS, &ids),
+                    ids,
+                )
             }
             Err(reason) => {
                 eprintln!("proxy_rejected id={id} reason=\"{reason}\"");
-                return Ok(false);
+                return Ok(None);
             }
         };
         send_request(&mut self.stream, &message)?;
-        Ok(true)
+        Ok(Some(ids))
     }
 
     // Returns the CTAP response to request `id` once all of it has arrived.
@@ -121,6 +169,12 @@ impl Channel {
                 eprintln!("proxy_operation_error id={id} hresult=0x{code:08X}");
                 Ok(Some(vec![ctap::CTAP_OTHER]))
             }
+            // The user dismissed the prompt or the relay cancelled the request. Windows
+            // sends just the HRESULT, so the channel stays in step.
+            Some(rdpewa::Response::Hresult(rdpewa::ERROR_CANCELLED)) => {
+                eprintln!("proxy_operation_cancelled id={id}");
+                Ok(Some(vec![ctap::CTAP_OPERATION_DENIED]))
+            }
             Some(rdpewa::Response::Hresult(code)) => {
                 eprintln!("proxy_operation_error id={id} channel_hresult=0x{code:08X}");
                 // A failed response may still have bytes in flight. Drop the
@@ -129,14 +183,12 @@ impl Channel {
                     "WebAuthN_Channel HRESULT 0x{code:08X}"
                 )))
             }
-            Some(rdpewa::Response::Version(_)) => {
-                Err(ctap::invalid("unexpected WebAuthN_Channel reply"))
-            }
+            Some(_) => Err(ctap::invalid("unexpected WebAuthN_Channel reply")),
         }
     }
 }
 
-fn run(broker_path: &Path, mut backend: Channel) -> io::Result<()> {
+fn run(broker_path: &Path, display: u32, mut backend: Channel) -> io::Result<()> {
     let version = backend.handshake()?;
     eprintln!("proxy_connected api_version={version}");
     let mut broker = UnixStream::connect(broker_path).map_err(|error| {
@@ -227,8 +279,7 @@ fn run(broker_path: &Path, mut backend: Channel) -> io::Result<()> {
                                 if let Some(active) =
                                     operation.as_mut().filter(|op| op.cid == cid && !op.discard)
                                 {
-                                    active.discard = true;
-                                    eprintln!("proxy_abandoned id={} reason=hid_init", active.id);
+                                    active.abandon(display, "hid_init");
                                 }
                                 match reports.init_reply(&message) {
                                     Ok(reply) => hid::send(
@@ -250,9 +301,8 @@ fn run(broker_path: &Path, mut backend: Channel) -> io::Result<()> {
                                 if let Some(active) =
                                     operation.as_mut().filter(|op| op.cid == cid && !op.discard)
                                 {
-                                    // End the HID operation, but drain the Windows reply before reusing its stream.
-                                    active.discard = true;
-                                    eprintln!("proxy_abandoned id={} reason=hid_cancel", active.id);
+                                    // Drain the Windows reply before reusing its stream.
+                                    active.abandon(display, "hid_cancel");
                                     hid::send(
                                         &mut broker,
                                         cid,
@@ -278,11 +328,12 @@ fn run(broker_path: &Path, mut backend: Channel) -> io::Result<()> {
                                         "proxy_request id={id} ctap_command={}",
                                         message.data[0]
                                     );
-                                    if backend.send_ctap(id, &message.data)? {
+                                    if let Some(ids) = backend.send_ctap(id, &message.data)? {
                                         let now = Instant::now();
                                         operation = Some(Operation {
                                             cid,
                                             id,
+                                            ids,
                                             discard: false,
                                             deadline: now
                                                 + Duration::from_millis(
@@ -429,7 +480,7 @@ fn run_xrdp(broker_path: &Path) -> io::Result<()> {
     eprintln!("xrdp_session display={display}");
     let mut last_error = String::new();
     loop {
-        match Channel::open(display).and_then(|backend| run(broker_path, backend)) {
+        match Channel::open(display).and_then(|backend| run(broker_path, display, backend)) {
             Ok(()) => last_error.clear(),
             Err(error) => {
                 let message = error.to_string();

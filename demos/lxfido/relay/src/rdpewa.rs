@@ -25,8 +25,11 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RESPONSE: usize = 64 * 1024;
 
 const COMMAND_WEBAUTHN: u32 = 5;
+const COMMAND_CANCEL: u32 = 7;
 const COMMAND_API_VERSION: u32 = 8;
 const WEBAUTHN_FLAGS: u32 = 0x0040_0000;
+// HRESULT_FROM_WIN32(ERROR_CANCELLED)
+pub const ERROR_CANCELLED: u32 = 0x8007_04C7;
 
 // The header xrdpapi's WTSVirtualChannelOpenEx sends to chansrv; all fields are
 // little-endian.
@@ -143,12 +146,28 @@ pub fn api_version_request() -> Vec<u8> {
     })
 }
 
-pub fn webauthn_request(ctap: &CtapRequest, timeout_ms: u32) -> io::Result<Vec<u8>> {
-    Ok(encode(&Request {
+// The GUIDs that identify one WebAuthn request to the RDP client.
+#[derive(Clone, Copy)]
+pub struct OperationIds {
+    transaction: [u8; 16],
+    cancellation: [u8; 16],
+}
+
+impl OperationIds {
+    pub fn new() -> io::Result<Self> {
+        Ok(Self {
+            transaction: random_id()?,
+            cancellation: random_id()?,
+        })
+    }
+}
+
+pub fn webauthn_request(ctap: &CtapRequest, timeout_ms: u32, ids: &OperationIds) -> Vec<u8> {
+    encode(&Request {
         command: COMMAND_WEBAUTHN,
         flags: WEBAUTHN_FLAGS,
         timeout: timeout_ms,
-        transaction_id: random_id()?,
+        transaction_id: ids.transaction,
         request: Some(ctap.bytes),
         web_authn_para: Some(WebAuthnParameters {
             wnd: 0,
@@ -158,8 +177,22 @@ pub fn webauthn_request(ctap: &CtapRequest, timeout_ms: u32) -> io::Result<Vec<u
             user_verification: 1,
             attestation_preference: 1,
             enterprise_attestation: 0,
-            cancellation_id: random_id()?,
+            cancellation_id: ids.cancellation,
         }),
+    })
+}
+
+// Asks the RDP client to cancel a WebAuthn request, identified the way Windows'
+// WebAuthNCancelCurrentOperation identifies it: by its cancellation ID. The cancel
+// is its own transaction.
+pub fn cancel_request(ids: &OperationIds) -> io::Result<Vec<u8>> {
+    Ok(encode(&Request {
+        command: COMMAND_CANCEL,
+        flags: 0,
+        timeout: 0,
+        transaction_id: random_id()?,
+        request: Some(&ids.cancellation),
+        web_authn_para: None,
     }))
 }
 
@@ -388,18 +421,22 @@ fn decode<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<Option<T>, &'st
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Response {
+    // A successful reply that carries no data, such as the reply to a cancel.
+    Done,
     Version(u32),
     // A CTAP response: a status byte, then CBOR on success.
     Ctap(Vec<u8>),
     // Windows WebAuthn failed the request; the channel remains usable.
     Status(u32),
     // The channel reported a failure HRESULT. Whether more bytes follow is unknown, so
-    // the caller must reopen the channel.
+    // the caller must reopen the channel. ERROR_CANCELLED is the exception: Windows
+    // sends it alone when a prompt is dismissed or cancelled.
     Hresult(u32),
 }
 
 #[derive(Clone, Copy)]
 pub enum Expect {
+    Empty,
     Version,
     Ctap,
 }
@@ -442,6 +479,8 @@ fn parse_response(data: &[u8], expect: Expect) -> io::Result<Option<Response>> {
         return Ok(None);
     };
     match (u32::from_le_bytes(*hresult), expect) {
+        (0, Expect::Empty) if body.is_empty() => Ok(Some(Response::Done)),
+        (0, Expect::Empty) => Err(invalid("trailing data after an empty reply")),
         (0, Expect::Version) => match body.len() {
             0..4 => Ok(None),
             4 => Ok(Some(Response::Version(u32::from_le_bytes(
