@@ -1,0 +1,6 @@
+[workspace]
+members = ["broker", "relay"]
+resolver = "2"
+
+[workspace.package]
+license = "MIT"

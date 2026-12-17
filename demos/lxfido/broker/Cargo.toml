@@ -1,0 +1,11 @@
+[package]
+name = "lxfido-uhid-broker"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license.workspace = true
+
+[dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["event", "fs"] }
+zerocopy = { version = "0.8", features = ["derive"] }

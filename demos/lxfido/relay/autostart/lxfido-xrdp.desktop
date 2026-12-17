@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=lxfido xrdp relay
+Comment=Gives this xrdp session a FIDO security key backed by the RDP client's Windows WebAuthn
+Exec=systemd-cat --identifier=lxfido-relay /usr/local/bin/lxfido-relay
+NoDisplay=true
+Terminal=false
+X-GNOME-Autostart-enabled=true

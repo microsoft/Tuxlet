@@ -1,0 +1,14 @@
+[Unit]
+Description=lxfido FIDO report broker socket
+
+[Socket]
+ListenStream=/run/lxfido-uhid-broker.sock
+SocketUser=root
+SocketGroup=lxfido
+SocketMode=0660
+Accept=yes
+MaxConnections=16
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

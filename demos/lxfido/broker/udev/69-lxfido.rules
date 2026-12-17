@@ -1,0 +1,11 @@
+# Keep FIDO discovery but prevent 70-uaccess.rules from ever tagging the node.
+ACTION=="remove", GOTO="lxfido_end"
+SUBSYSTEM!="hidraw", GOTO="lxfido_end"
+DEVPATH!="/devices/virtual/misc/uhid/*/hidraw/hidraw*", GOTO="lxfido_end"
+ATTRS{uevent}==e"*HID_NAME=lxfido FIDO\n*", GOTO="lxfido_permissions"
+GOTO="lxfido_end"
+LABEL="lxfido_permissions"
+ENV{ID_SECURITY_TOKEN}="", GROUP:="0", MODE:="0600"
+PROGRAM=="/usr/local/libexec/lxfido-uhid-broker udev-owner %p", OWNER:="%c", GOTO="lxfido_end"
+OWNER:="0"
+LABEL="lxfido_end"

@@ -1,0 +1,4 @@
+*.sh text eol=lf
+broker/systemd/* text eol=lf
+broker/udev/* text eol=lf
+relay/autostart/* text eol=lf
