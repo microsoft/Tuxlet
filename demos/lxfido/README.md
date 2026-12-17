@@ -30,6 +30,9 @@ with `journalctl --user -t lxfido-relay`.
 
 ## Trust and limits
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, the trust boundaries,
+and why other HID and FIDO devices are unaffected.
+
 Use this only on hosts and accounts you trust. Any process running as the
 session user can use the virtual key while it is available. The broker owns
 `/dev/uhid` and restricts access to the virtual device to the connecting UID.
