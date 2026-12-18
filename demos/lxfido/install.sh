@@ -7,6 +7,11 @@ user=${1:-${SUDO_USER:-}}
 [[ $EUID -eq 0 ]] || { echo "Run with sudo." >&2; exit 1; }
 [[ -n "$user" && "$user" != root ]] || { echo "Usage: sudo $0 [desktop-user]" >&2; exit 1; }
 id "$user" >/dev/null
+if ! udev_version=$(udevadm --version) ||
+    [[ ! $udev_version =~ ^[0-9]+$ ]] || (( 10#$udev_version < 247 )); then
+    echo "lxfido requires udev 247 or newer to enforce virtual key ownership." >&2
+    exit 1
+fi
 [[ -c /dev/uhid ]] || { echo "This kernel has no /dev/uhid." >&2; exit 1; }
 
 cd "$(dirname "$0")"

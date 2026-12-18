@@ -99,9 +99,11 @@ The relay sends CTAPHID keepalives every 100 ms until the reply arrives. A reply
 is a little-endian HRESULT followed by a CBOR envelope whose `response` field
 holds the CTAP response. xrdp-chansrv delivers channel data as a byte stream
 without message boundaries, so the relay finds the end of a reply by parsing the
-CBOR. After a non-zero HRESULT, more bytes of that reply may still be in
-flight. The relay therefore drops the channel and the device, then reconnects
-as it does after a disconnect.
+CBOR. A standalone `ERROR_CANCELLED` completes the request without dropping the
+channel or device. For other standalone failures, more reply bytes may still
+be in flight, so the relay drops the channel and device, then reconnects.
+`NTE_USER_CANCELLED` and `ERROR_CANCELLED` in a decoded envelope also complete
+the request without reconnecting.
 
 A CTAPHID CANCEL ends the request on the Linux side. The relay then opens a
 second `WebAuthN_Channel` and sends an MS-RDPEWA cancel naming the request's
@@ -140,8 +142,8 @@ lxfido changes only the devices it creates.
   keys. Browsers send the request to every key and use whichever the user
   completes first, so a real USB key still works, though the RDP client's
   prompt opens at the same time. Tools that pick the first device listed, or
-  PAM modules such as `pam_u2f`, may choose lxfido; give them an explicit device
-  path if that matters.
+  PAM modules such as `pam_u2f`, may choose lxfido. Specify a device path only
+  with clients that support it; `pam_u2f` does not offer that option.
 
 ## Trust boundaries
 
@@ -152,7 +154,8 @@ lxfido changes only the devices it creates.
 - **Who can reach the RDP client's authenticator:** any process running as the
   session user can open `WebAuthN_Channel` through the xrdpapi socket, with or
   without lxfido. xrdp creates that socket owned by the user and the `xrdp`
-  group, mode `0660`.
+  group, mode `0660`. The relay checks that the socket peer's UID matches its
+  own before it requests the channel. This verifies the account, not the session.
 - **What the RDP client sees:** the client data hash and RP ID, but not which
   Linux process sent the request. Like the RDP client's built-in redirection,
   the relay does not verify origins.

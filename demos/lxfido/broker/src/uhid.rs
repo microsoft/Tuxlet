@@ -11,7 +11,13 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use crate::ownership::DEVICE_NAME;
 
 pub const REPORT_SIZE: usize = 64;
-type Report = [u8; REPORT_SIZE];
+pub type Report = [u8; REPORT_SIZE];
+
+pub enum OutputEvent {
+    Report(Report),
+    Malformed { rtype: u8, length: usize },
+    Ignored,
+}
 
 // Event types and packed layouts from linux/uhid.h. Written events stop after their
 // last used field; the kernel zero-extends short writes.
@@ -144,7 +150,7 @@ pub fn input(device: &mut impl Write, report: &Report) -> io::Result<()> {
     write_event(device, event.as_bytes())
 }
 
-pub fn output(device: &mut (impl Read + Write)) -> io::Result<Option<Report>> {
+pub fn output(device: &mut (impl Read + Write)) -> io::Result<OutputEvent> {
     let mut event = [0; EVENT_SIZE];
     let size = device.read(&mut event)?;
     let short = || io::Error::new(io::ErrorKind::UnexpectedEof, "short UHID event");
@@ -157,16 +163,11 @@ pub fn output(device: &mut (impl Read + Write)) -> io::Result<Option<Report>> {
                 (OUTPUT_REPORT, REPORT_SIZE) => 0,
                 // hidraw writes include report ID zero even for an unnumbered descriptor.
                 (OUTPUT_REPORT, _) if length == REPORT_SIZE + 1 && output.data[0] == 0 => 1,
-                (rtype, _) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("unexpected UHID output report: event size {size}, type {rtype}, report size {length}"),
-                    ))
-                }
+                (rtype, _) => return Ok(OutputEvent::Malformed { rtype, length }),
             };
             let (report, _) =
                 Report::read_from_prefix(&output.data[offset..]).expect("DATA_MAX holds a report");
-            Ok(Some(report))
+            Ok(OutputEvent::Report(report))
         }
         kind @ (GET_REPORT | SET_REPORT) => {
             let (request, _) = ReportRequest::ref_from_prefix(body).map_err(|_| short())?;
@@ -181,9 +182,9 @@ pub fn output(device: &mut (impl Read + Write)) -> io::Result<Option<Report>> {
                 err: (rustix::io::Errno::OPNOTSUPP.raw_os_error() as u16).into(),
             };
             write_event(device, reply.as_bytes())?;
-            Ok(None)
+            Ok(OutputEvent::Ignored)
         }
-        _ => Ok(None),
+        _ => Ok(OutputEvent::Ignored),
     }
 }
 
@@ -208,5 +209,87 @@ fn write_event(device: &mut impl Write, event: &[u8]) -> io::Result<()> {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::{AsFd, BorrowedFd};
+    use std::os::unix::net::{UnixDatagram, UnixStream};
+    use std::sync::mpsc::{self, Sender};
+    use std::thread;
+    use std::time::Duration;
+
+    struct TestDevice(UnixDatagram, Sender<()>);
+
+    impl AsFd for TestDevice {
+        fn as_fd(&self) -> BorrowedFd<'_> {
+            self.0.as_fd()
+        }
+    }
+
+    impl Read for TestDevice {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let size = self.0.recv(buf)?;
+            self.1.send(()).unwrap();
+            Ok(size)
+        }
+    }
+
+    impl Write for TestDevice {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.send(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn output_event(length: u16) -> [u8; 4 + size_of::<Output>()] {
+        let mut event = [0; 4 + size_of::<Output>()];
+        event[..4].copy_from_slice(&OUTPUT.to_ne_bytes());
+        event[4..4 + REPORT_SIZE].fill(0x5a);
+        event[4 + DATA_MAX..4 + DATA_MAX + 2].copy_from_slice(&length.to_ne_bytes());
+        event[4 + DATA_MAX + 2] = OUTPUT_REPORT;
+        event
+    }
+
+    #[test]
+    fn relay_drops_malformed_output_and_resumes_after_backpressure() {
+        let (mut peer, mut client) = UnixStream::pair().unwrap();
+        let (device, kernel) = UnixDatagram::pair().unwrap();
+        let (read, observed) = mpsc::channel();
+        let timeout = Duration::from_secs(2);
+        client.set_read_timeout(Some(timeout)).unwrap();
+        kernel.set_read_timeout(Some(timeout)).unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let mut queued = 0;
+        loop {
+            match peer.write(&[0; REPORT_SIZE]) {
+                Ok(n) if n != 0 => queued += n,
+                Ok(_) => panic!("peer write made no progress"),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => panic!("{error}"),
+            }
+        }
+        let worker = thread::spawn(move || crate::relay(&mut peer, TestDevice(device, read)));
+
+        kernel.send(&output_event(REPORT_SIZE as u16 - 1)).unwrap();
+        observed.recv_timeout(timeout).unwrap();
+        kernel.send(&output_event(REPORT_SIZE as u16)).unwrap();
+        observed.recv_timeout(timeout).unwrap();
+        client.write_all(&[0x33; REPORT_SIZE]).unwrap();
+        let mut input_event = [0; size_of::<Input2>()];
+        assert_eq!(kernel.recv(&mut input_event).unwrap(), input_event.len());
+        assert_eq!(&input_event[6..], &[0x33; REPORT_SIZE]);
+
+        let mut received = vec![0; queued + REPORT_SIZE];
+        client.read_exact(&mut received).unwrap();
+        assert!(received[..queued].iter().all(|&byte| byte == 0));
+        assert_eq!(&received[queued..], &[0x5a; REPORT_SIZE]);
+        drop(client);
+        worker.join().unwrap().unwrap();
     }
 }

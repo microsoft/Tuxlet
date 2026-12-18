@@ -13,11 +13,12 @@ use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use ownership::{Lease, LEASE_DIR};
 use rustix::event::{poll, PollFd, PollFlags};
 use rustix::io::Errno;
-use uhid::REPORT_SIZE;
+use uhid::{OutputEvent, Report, REPORT_SIZE};
 
 fn connected_socket() -> io::Result<UnixStream> {
     // systemd passes the accepted socket on stdin. Own a duplicate, not stdin itself.
@@ -73,10 +74,18 @@ fn relay(socket: &mut UnixStream, mut device: impl Read + Write + AsFd) -> io::R
     socket.set_nonblocking(true)?;
     let mut input = [0; REPORT_SIZE];
     let mut filled = 0;
+    let mut pending: Option<(Report, usize)> = None;
+    let mut next_output_error_log = Instant::now();
     loop {
+        let mut peer_events = PollFlags::IN | PollFlags::RDHUP;
+        let mut device_events = PollFlags::IN;
+        if pending.is_some() {
+            peer_events |= PollFlags::OUT;
+            device_events = PollFlags::empty();
+        }
         let mut wait = [
-            PollFd::new(&*socket, PollFlags::IN | PollFlags::RDHUP),
-            PollFd::new(&device, PollFlags::IN),
+            PollFd::new(&*socket, peer_events),
+            PollFd::new(&device, device_events),
         ];
         match poll(&mut wait, None) {
             Err(Errno::INTR) => continue,
@@ -106,10 +115,30 @@ fn relay(socket: &mut UnixStream, mut device: impl Read + Write + AsFd) -> io::R
                 Err(error) => return Err(error),
             }
         }
+        if let Some((report, offset)) = pending.as_mut().filter(|_| peer.contains(PollFlags::OUT)) {
+            match socket.write(&report[*offset..]) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(written) => {
+                    *offset += written;
+                    if *offset == REPORT_SIZE {
+                        pending = None;
+                    }
+                }
+                Err(error) if retryable(&error) => (),
+                Err(error) => return Err(error),
+            }
+        }
         if uhid.contains(PollFlags::IN) {
             match uhid::output(&mut device) {
-                Ok(Some(report)) => socket.write_all(&report)?,
-                Ok(None) => (),
+                Ok(OutputEvent::Report(report)) => pending = Some((report, 0)),
+                Ok(OutputEvent::Malformed { rtype, length }) => {
+                    let now = Instant::now();
+                    if now >= next_output_error_log {
+                        eprintln!("uhid_output_dropped report_type={rtype} report_size={length}");
+                        next_output_error_log = now + Duration::from_secs(1);
+                    }
+                }
+                Ok(OutputEvent::Ignored) => (),
                 Err(error) if retryable(&error) => (),
                 Err(error) => return Err(error),
             }

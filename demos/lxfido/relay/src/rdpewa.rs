@@ -4,6 +4,8 @@
 //! wraps and unwraps them as MS-RDPEWA messages.
 
 use std::io::{self, Read, Write};
+use std::mem::MaybeUninit;
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -30,6 +32,7 @@ const COMMAND_API_VERSION: u32 = 8;
 const WEBAUTHN_FLAGS: u32 = 0x0040_0000;
 // HRESULT_FROM_WIN32(ERROR_CANCELLED)
 pub const ERROR_CANCELLED: u32 = 0x8007_04C7;
+pub const NTE_USER_CANCELLED: u32 = 0x8009_0036;
 
 // The header xrdpapi's WTSVirtualChannelOpenEx sends to chansrv; all fields are
 // little-endian.
@@ -43,7 +46,7 @@ struct OpenRequest {
     flags: U32,
 }
 
-pub fn socket_path(display: u32) -> PathBuf {
+fn socket_path(display: u32) -> PathBuf {
     PathBuf::from(format!("{SOCKET_DIR}/xrdpapi_{display}"))
 }
 
@@ -64,6 +67,7 @@ pub fn open(display: u32) -> io::Result<UnixStream> {
             format!("connecting to {}: {error}", path.display()),
         )
     })?;
+    check_peer_uid(&stream, rustix::process::geteuid().as_raw())?;
     stream.set_read_timeout(Some(OPEN_TIMEOUT))?;
     stream.set_write_timeout(Some(OPEN_TIMEOUT))?;
     let request = OpenRequest {
@@ -96,6 +100,35 @@ pub fn open(display: u32) -> io::Result<UnixStream> {
     stream.set_write_timeout(None)?;
     stream.set_nonblocking(true)?;
     Ok(stream)
+}
+
+fn check_peer_uid(stream: &UnixStream, expected: libc::uid_t) -> io::Result<()> {
+    let mut credentials = MaybeUninit::<libc::ucred>::uninit();
+    let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+    // Read the kernel's ucred directly: a peer outside our PID namespace can have PID 0.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            credentials.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if result < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if size as usize != size_of::<libc::ucred>() {
+        return Err(io::Error::other("unexpected chansrv SO_PEERCRED length"));
+    }
+    let uid = unsafe { credentials.assume_init() }.uid;
+    if uid != expected {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("chansrv peer UID {uid} does not match session UID {expected}"),
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -509,6 +542,15 @@ fn parse_response(data: &[u8], expect: Expect) -> io::Result<Option<Response>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chansrv_peer_must_match_session_uid() {
+        let (stream, _peer) = UnixStream::pair().unwrap();
+        let uid = rustix::process::geteuid().as_raw();
+        check_peer_uid(&stream, uid).unwrap();
+        let error = check_peer_uid(&stream, uid ^ 1).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 
     fn reassemble(stream: &[u8], chunk: usize, expect: Expect) -> io::Result<Option<Response>> {
         let mut receiver = Receiver::default();

@@ -86,13 +86,15 @@ fn send_cancel(display: u32, ids: &rdpewa::OperationIds) -> io::Result<()> {
 struct Channel {
     stream: UnixStream,
     receiver: rdpewa::Receiver,
+    trace_webauthn: bool,
 }
 
 impl Channel {
-    fn open(display: u32) -> io::Result<Self> {
+    fn open(display: u32, trace_webauthn: bool) -> io::Result<Self> {
         Ok(Self {
             stream: rdpewa::open(display)?,
             receiver: rdpewa::Receiver::default(),
+            trace_webauthn,
         })
     }
 
@@ -138,7 +140,9 @@ impl Channel {
     fn send_ctap(&mut self, id: u64, message: &[u8]) -> io::Result<Option<rdpewa::OperationIds>> {
         let (message, ids) = match rdpewa::CtapRequest::parse(message) {
             Ok(request) => {
-                eprintln!("request_detail id={id} {}", request.describe());
+                if self.trace_webauthn {
+                    eprintln!("request_detail id={id} {}", request.describe());
+                }
                 let ids = rdpewa::OperationIds::new()?;
                 (
                     rdpewa::webauthn_request(&request, ctap::OPERATION_TIMEOUT_MS, &ids),
@@ -159,11 +163,19 @@ impl Channel {
         match self.receiver.read(&mut self.stream, rdpewa::Expect::Ctap)? {
             None => Ok(None),
             Some(rdpewa::Response::Ctap(response)) => {
-                eprintln!(
-                    "response_detail id={id} {}",
-                    rdpewa::describe_response(&response)
-                );
+                if self.trace_webauthn {
+                    eprintln!(
+                        "response_detail id={id} {}",
+                        rdpewa::describe_response(&response)
+                    );
+                }
                 Ok(Some(response))
+            }
+            Some(rdpewa::Response::Status(
+                rdpewa::NTE_USER_CANCELLED | rdpewa::ERROR_CANCELLED,
+            )) => {
+                eprintln!("proxy_operation_cancelled id={id}");
+                Ok(Some(vec![ctap::CTAP_OPERATION_DENIED]))
             }
             Some(rdpewa::Response::Status(code)) => {
                 eprintln!("proxy_operation_error id={id} hresult=0x{code:08X}");
@@ -188,18 +200,7 @@ impl Channel {
     }
 }
 
-fn run(broker_path: &Path, display: u32, mut backend: Channel) -> io::Result<()> {
-    let version = backend.handshake()?;
-    eprintln!("proxy_connected api_version={version}");
-    let mut broker = UnixStream::connect(broker_path).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!("connecting to {}: {error}", broker_path.display()),
-        )
-    })?;
-    broker.set_write_timeout(Some(WRITE_TIMEOUT))?;
-    eprintln!("broker_connected");
-
+fn run(display: u32, mut backend: Channel, mut broker: UnixStream) -> io::Result<()> {
     let trace_hid = env::var_os("LXFIDO_TRACE_HID").is_some_and(|value| value == "1");
     let mut reports = hid::Receiver::default();
     let mut report = [0; hid::REPORT_SIZE];
@@ -450,6 +451,36 @@ fn proxy_closed(active: bool) -> io::Result<()> {
     Ok(())
 }
 
+fn connect_session(
+    broker_path: &Path,
+    display: u32,
+    trace_webauthn: bool,
+) -> io::Result<Option<(Channel, UnixStream)>> {
+    let broker_unavailable = |error: io::Error| {
+        let message = format!("cannot use {}: {error}", broker_path.display());
+        if error.kind() == io::ErrorKind::PermissionDenied {
+            eprintln!("xrdp_disabled: {message}");
+            Ok(None)
+        } else {
+            Err(io::Error::new(error.kind(), message))
+        }
+    };
+    // Don't open WebAuthN_Channel for users who can't connect to the broker.
+    if let Err(error) = rustix::fs::access(broker_path, rustix::fs::Access::WRITE_OK) {
+        return broker_unavailable(error.into());
+    }
+    let mut backend = Channel::open(display, trace_webauthn)?;
+    let version = backend.handshake()?;
+    let broker = match UnixStream::connect(broker_path) {
+        Ok(broker) => broker,
+        Err(error) => return broker_unavailable(error),
+    };
+    broker.set_write_timeout(Some(WRITE_TIMEOUT))?;
+    eprintln!("proxy_connected api_version={version}");
+    eprintln!("broker_connected");
+    Ok(Some((backend, broker)))
+}
+
 // Serves the xrdp session named by DISPLAY until the desktop session that started
 // the relay exits. The virtual key exists only while the RDP client is connected and
 // accepts WebAuthN_Channel.
@@ -458,19 +489,12 @@ fn run_xrdp(broker_path: &Path) -> io::Result<()> {
         .ok()
         .as_deref()
         .and_then(rdpewa::display_number);
-    let Some(display) = display.filter(|&number| rdpewa::socket_path(number).exists()) else {
+    let Some(display) =
+        display.filter(|_| env::var_os("XRDP_SESSION").is_some_and(|value| value == "1"))
+    else {
         eprintln!("xrdp_absent: DISPLAY is not an xrdp session");
         return Ok(());
     };
-    // Users outside the lxfido group can't create a device, so don't hold a channel open.
-    if let Err(error) = rustix::fs::access(broker_path, rustix::fs::Access::WRITE_OK) {
-        eprintln!(
-            "xrdp_disabled: cannot use {}: {}",
-            broker_path.display(),
-            io::Error::from(error)
-        );
-        return Ok(());
-    }
     let Some(_lock) = lock_display(display)? else {
         eprintln!("xrdp_already_served display={display}");
         return Ok(());
@@ -478,9 +502,15 @@ fn run_xrdp(broker_path: &Path) -> io::Result<()> {
     // Autostart runs the relay as a child of the desktop session; leave with it.
     rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::TERM))?;
     eprintln!("xrdp_session display={display}");
+    let trace_webauthn = env::var_os("LXFIDO_TRACE_WEBAUTHN").is_some_and(|value| value == "1");
     let mut last_error = String::new();
     loop {
-        match Channel::open(display).and_then(|backend| run(broker_path, display, backend)) {
+        let result = match connect_session(broker_path, display, trace_webauthn) {
+            Ok(Some((backend, broker))) => run(display, backend, broker),
+            Ok(None) => return Ok(()),
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(()) => last_error.clear(),
             Err(error) => {
                 let message = error.to_string();
@@ -592,6 +622,36 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("peer_error: {error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ciborium::Value;
+
+    #[test]
+    fn cancellation_envelopes_return_operation_denied_without_reset() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let mut channel = Channel {
+            stream,
+            receiver: rdpewa::Receiver::default(),
+            trace_webauthn: false,
+        };
+        for (status, expected) in [
+            (rdpewa::NTE_USER_CANCELLED, ctap::CTAP_OPERATION_DENIED),
+            (rdpewa::ERROR_CANCELLED, ctap::CTAP_OPERATION_DENIED),
+            (0x8000_4005, ctap::CTAP_OTHER),
+        ] {
+            let mut reply = 0u32.to_le_bytes().to_vec();
+            let envelope = Value::Map(vec![(
+                Value::Text("status".into()),
+                Value::Integer(status.into()),
+            )]);
+            ciborium::into_writer(&envelope, &mut reply).unwrap();
+            peer.write_all(&reply).unwrap();
+            assert_eq!(channel.read_ctap(1).unwrap(), Some(vec![expected]));
         }
     }
 }

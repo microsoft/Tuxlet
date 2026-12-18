@@ -179,6 +179,14 @@ impl Receiver {
         {
             return fail(ErrorCode::InvalidChannel);
         }
+        if init.cmd & TYPE_INIT == 0
+            && self
+                .partial
+                .as_ref()
+                .is_none_or(|partial| partial.message.cid != cid)
+        {
+            return Ok(None);
+        }
         match command {
             Some(Command::Init) => {
                 if init.bcnt.get() != 8 {
@@ -231,9 +239,6 @@ impl Receiver {
                 Ok(None)
             };
         }
-        if init.cmd & TYPE_INIT == 0 {
-            return fail(ErrorCode::InvalidSeq);
-        }
         let cmd = match command {
             Some(cmd @ (Command::Ping | Command::Cbor)) => cmd,
             _ => return fail(ErrorCode::InvalidCmd),
@@ -283,5 +288,62 @@ impl Receiver {
             build: 0,
             capabilities: CAPABILITY_CBOR | CAPABILITY_NMSG,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_continuation_is_ignored_after_timeout_or_resync() {
+        let cid = 1;
+        let now = Instant::now();
+        let mut receiver = Receiver {
+            last_channel: cid,
+            ..Receiver::default()
+        };
+        let mut reports = Vec::new();
+        send(&mut reports, cid, Command::Ping, &[1; INIT_DATA + 1]).unwrap();
+        let (init, continuation) = reports.split_first_chunk::<REPORT_SIZE>().unwrap();
+        let continuation = continuation.try_into().unwrap();
+
+        assert_eq!(receiver.accept(init, None, now), Ok(None));
+        let after_timeout = now + MESSAGE_TIMEOUT;
+        assert!(receiver.expire(after_timeout).is_some());
+        assert_eq!(receiver.accept(continuation, None, after_timeout), Ok(None));
+
+        assert_eq!(receiver.accept(init, None, after_timeout), Ok(None));
+        let mut resync = Vec::new();
+        send(&mut resync, cid, Command::Init, &[1; 8]).unwrap();
+        assert!(receiver
+            .accept(resync.as_slice().try_into().unwrap(), None, after_timeout)
+            .unwrap()
+            .is_some());
+        assert_eq!(receiver.accept(continuation, None, after_timeout), Ok(None));
+    }
+
+    #[test]
+    fn wrong_sequence_on_an_active_message_reports_invalid_seq() {
+        let cid = 1;
+        let now = Instant::now();
+        let mut receiver = Receiver {
+            last_channel: cid,
+            ..Receiver::default()
+        };
+        let mut reports = Vec::new();
+        send(&mut reports, cid, Command::Ping, &[1; INIT_DATA + 1]).unwrap();
+        let (init, continuation) = reports.split_first_chunk::<REPORT_SIZE>().unwrap();
+        let mut wrong_sequence: Report = continuation.try_into().unwrap();
+        wrong_sequence[4] = 1;
+
+        assert_eq!(receiver.accept(init, None, now), Ok(None));
+        assert_eq!(
+            receiver.accept(&wrong_sequence, None, now),
+            Err(HidError {
+                cid,
+                code: ErrorCode::InvalidSeq,
+            })
+        );
     }
 }
