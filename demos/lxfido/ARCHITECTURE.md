@@ -28,7 +28,7 @@ flowchart TB
 
 | Component | Runs as | Responsibility |
 | --- | --- | --- |
-| `lxfido-uhid-broker.socket` | systemd | Listens on `/run/lxfido-uhid-broker.sock` (`root:lxfido`, `0660`) and starts one broker instance per connection. |
+| `lxfido-uhid-broker.socket` | systemd | Listens on `/run/lxfido-uhid-broker.sock` (`root:lxfido`, `0660`) and starts one broker instance per connection, up to 16 connections host-wide. |
 | `lxfido-uhid-broker serve` | root, sandboxed | Records the connecting UID, creates one UHID FIDO device, and copies HID reports between the device and the socket. |
 | `69-lxfido.rules` and `lxfido-uhid-broker udev-owner` | udev | Makes the device node `0600`, owned by the UID that created it. |
 | `lxfido-relay` | session user | Implements CTAPHID, answers GetInfo, validates CTAP requests, and exchanges MS-RDPEWA messages with the RDP client. |
@@ -40,12 +40,12 @@ parsing happens in the unprivileged relay.
 ## Lifecycle
 
 1. **Session start.** The XDG autostart entry runs `lxfido-relay` in every
-   desktop session. The relay exits unless all of these hold:
-   - `DISPLAY` names an xrdp display with an `xrdpapi_<display>` socket;
-   - the user can write to the broker socket, which requires `lxfido` group
-     membership;
-   - no other relay holds the display lock,
-     `$XDG_RUNTIME_DIR/lxfido-xrdp-<display>.lock`.
+   desktop session. The relay exits unless `XRDP_SESSION=1` and `DISPLAY`
+   contains a valid display number. It also exits if access to the broker socket
+   is denied, which usually means the user is not in the `lxfido` group.
+   Missing broker or xrdpapi sockets are retried while the session is running.
+   The relay also exits if another relay holds the display lock at
+   `$XDG_RUNTIME_DIR/lxfido-xrdp-<display>.lock`.
 
    It also asks the kernel to send it `SIGTERM` when the desktop session that
    started it exits.
@@ -55,9 +55,9 @@ parsing happens in the unprivileged relay.
    request. A non-zero version means WebAuthn redirection is available.
 3. **Device creation.** Only then does the relay connect to the broker. systemd
    starts a broker instance, which reads the peer UID with `SO_PEERCRED` and
-   writes a lease in `/run/lxfido/leases`. The lease is named after a random
-   128-bit ID and is held with an exclusive lock. The broker then creates a UHID
-   device:
+   reserves one of four per-UID quota slots before writing a lease in
+   `/run/lxfido/leases`. The lease is named after a random 128-bit ID and is
+   held with an exclusive lock. The broker then creates a UHID device:
    - name `lxfido FIDO`, with the lease ID as `uniq`;
    - USB bus, vendor 0 and product 0;
    - the FIDO usage page and 64-byte reports.

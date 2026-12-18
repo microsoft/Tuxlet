@@ -11,15 +11,19 @@ pub const LEASE_DIR: &str = "/run/lxfido/leases";
 pub const DEVICE_NAME: &str = "lxfido FIDO";
 const ID_PREFIX: &str = "lxfido-";
 const UHID_PARENT: &str = "/devices/virtual/misc/uhid";
+const QUOTA_PREFIX: &str = ".quota-";
+pub const MAX_DEVICES_PER_UID: usize = 4;
 
 pub struct Lease {
     path: PathBuf,
     id: String,
     lock_file: File,
+    _quota_file: File,
 }
 
 impl Lease {
     pub fn create(directory: &Path, uid: u32) -> io::Result<Self> {
+        let quota_file = quota_slot(directory, uid)?;
         let mut random = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut random)?;
         let id = random.iter().fold(String::from(ID_PREFIX), |mut id, byte| {
@@ -37,6 +41,7 @@ impl Lease {
             path,
             id,
             lock_file: file,
+            _quota_file: quota_file,
         };
         lock(&lease.lock_file)?;
         writeln!(&mut lease.lock_file, "{uid}")?;
@@ -54,6 +59,26 @@ impl Drop for Lease {
             eprintln!("lease_cleanup_failed id={} error={error}", self.id);
         }
     }
+}
+
+fn quota_slot(directory: &Path, uid: u32) -> io::Result<File> {
+    for slot in 0..MAX_DEVICES_PER_UID {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .open(directory.join(format!("{QUOTA_PREFIX}{uid}-{slot}")))?;
+        match lock(&file) {
+            Ok(()) => return Ok(file),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => (),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other(format!(
+        "UID {uid} reached the lxfido limit of {MAX_DEVICES_PER_UID} active devices"
+    )))
 }
 
 pub fn owner_for_device(devpath: &Path, leases: &Path) -> io::Result<Option<u32>> {
@@ -204,6 +229,30 @@ mod tests {
         .unwrap();
         assert_eq!(owner_at(devpath, dir, dir).unwrap(), Some(1003));
         drop(second);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn active_device_quota_is_per_uid_and_released_with_the_lease() {
+        let mut template = std::env::temp_dir()
+            .join("lxfido-quota-test-XXXXXX")
+            .into_os_string()
+            .into_encoded_bytes();
+        template.push(0);
+        let result = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
+        assert!(!result.is_null());
+        use std::os::unix::ffi::OsStrExt;
+        let dir = Path::new(std::ffi::OsStr::from_bytes(&template[..template.len() - 1]));
+
+        let same_uid: Vec<_> = (0..MAX_DEVICES_PER_UID)
+            .map(|_| Lease::create(dir, 1002).unwrap())
+            .collect();
+        assert!(Lease::create(dir, 1002).is_err());
+        let other_uid = Lease::create(dir, 1003).unwrap();
+
+        drop(same_uid);
+        let replacement = Lease::create(dir, 1002).unwrap();
+        drop((other_uid, replacement));
         fs::remove_dir_all(dir).unwrap();
     }
 }

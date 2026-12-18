@@ -303,7 +303,11 @@ impl<'a> CtapRequest<'a> {
             return Err("only CTAP makeCredential and getAssertion are supported");
         };
         let registration = command == CTAP_MAKE_CREDENTIAL;
-        let Some(Value::Map(fields)) = decode::<Value>(body).ok().flatten() else {
+        let Some(value) = decode::<Value>(body).ok().flatten() else {
+            return Err(MALFORMED);
+        };
+        reject_duplicate_keys(&value)?;
+        let Value::Map(fields) = value else {
             return Err(MALFORMED);
         };
         let mut hash = None;
@@ -389,6 +393,28 @@ impl<'a> CtapRequest<'a> {
             self.with_transports
         )
     }
+}
+
+fn reject_duplicate_keys(value: &Value) -> Result<(), &'static str> {
+    match value {
+        Value::Map(fields) => {
+            for (index, (key, value)) in fields.iter().enumerate() {
+                if fields[..index].iter().any(|(seen, _)| seen == key) {
+                    return Err("duplicate CBOR map key");
+                }
+                reject_duplicate_keys(key)?;
+                reject_duplicate_keys(value)?;
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                reject_duplicate_keys(value)?;
+            }
+        }
+        Value::Tag(_, value) => reject_duplicate_keys(value)?,
+        _ => (),
+    }
+    Ok(())
 }
 
 fn text_map(value: Value) -> Result<Vec<(String, Value)>, &'static str> {
@@ -535,6 +561,9 @@ fn parse_response(data: &[u8], expect: Expect) -> io::Result<Option<Response>> {
                 (Some(status), _) => Ok(Some(Response::Status(status))),
             }
         }
+        (ERROR_CANCELLED, Expect::Ctap) if !body.is_empty() => {
+            Err(invalid("trailing data after ERROR_CANCELLED"))
+        }
         (code, _) => Ok(Some(Response::Hresult(code))),
     }
 }
@@ -603,6 +632,9 @@ mod tests {
             reassemble(&0x8000_4005u32.to_le_bytes(), 4, Expect::Ctap).unwrap(),
             Some(Response::Hresult(0x8000_4005))
         );
+        let mut trailing_cancel = ERROR_CANCELLED.to_le_bytes().to_vec();
+        trailing_cancel.extend_from_slice(&[0x01, 0x02]);
+        assert!(reassemble(&trailing_cancel, trailing_cancel.len(), Expect::Ctap).is_err());
         let mut trailing = envelope(0, &[0]);
         trailing.push(0);
         assert!(reassemble(&trailing, trailing.len(), Expect::Ctap).is_err());
@@ -644,5 +676,24 @@ mod tests {
         assert!(CtapRequest::parse(&assertion(uv(true), Some(extension))).is_err());
         assert!(CtapRequest::parse(&request[..request.len() - 1]).is_err());
         assert!(CtapRequest::parse(&[4]).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_top_level_and_nested_cbor_keys() {
+        let duplicate_rp_id = (
+            Value::Integer(1.into()),
+            Value::Text("other.example".into()),
+        );
+        assert!(CtapRequest::parse(&assertion(
+            vec![(Value::Text("uv".into()), Value::Bool(true))],
+            Some(duplicate_rp_id)
+        ))
+        .is_err());
+
+        let duplicate_options = vec![
+            (Value::Text("uv".into()), Value::Bool(true)),
+            (Value::Text("uv".into()), Value::Bool(true)),
+        ];
+        assert!(CtapRequest::parse(&assertion(duplicate_options, None)).is_err());
     }
 }

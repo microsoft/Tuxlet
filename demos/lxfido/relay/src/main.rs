@@ -41,6 +41,10 @@ struct Operation {
 }
 
 impl Operation {
+    fn hid_busy_cid(&self) -> Option<u32> {
+        (!self.discard).then_some(self.cid)
+    }
+
     // Stops answering the HID client and asks the RDP client to close its prompt. The
     // reply to the original request still arrives on the main channel and is dropped.
     fn abandon(&mut self, display: u32, reason: &str) {
@@ -267,8 +271,11 @@ fn run(display: u32, mut backend: Channel, mut broker: UnixStream) -> io::Result
             filled += count;
             if filled == hid::REPORT_SIZE {
                 filled = 0;
-                let message =
-                    reports.accept(&report, operation.as_ref().map(|op| op.cid), Instant::now());
+                let message = reports.accept(
+                    &report,
+                    operation.as_ref().and_then(Operation::hid_busy_cid),
+                    Instant::now(),
+                );
                 match message {
                     Ok(Some(message)) => {
                         let cid = message.cid;
@@ -323,6 +330,17 @@ fn run(display: u32, mut backend: Channel, mut broker: UnixStream) -> io::Result
                                     &ctap::get_info_response(),
                                 )?,
                                 [ctap::CTAP_MAKE_CREDENTIAL | ctap::CTAP_GET_ASSERTION, _, ..] => {
+                                    if proxy_request_busy(operation.as_ref()) {
+                                        send_hid_error(
+                                            &mut broker,
+                                            hid::HidError {
+                                                cid,
+                                                code: hid::ErrorCode::ChannelBusy,
+                                            },
+                                            &mut next_hid_error_log,
+                                        )?;
+                                        continue;
+                                    }
                                     let id = next_id;
                                     next_id += 1;
                                     eprintln!(
@@ -422,6 +440,10 @@ fn log_hid_request(message: &hid::Message) {
         (Command::Cbor, None) => eprintln!("hid_cbor_empty cid=0x{cid:08X}"),
         _ => (),
     }
+}
+
+fn proxy_request_busy(operation: Option<&Operation>) -> bool {
+    operation.is_some()
 }
 
 fn send_hid_error(
@@ -632,6 +654,26 @@ mod tests {
     use ciborium::Value;
 
     #[test]
+    fn discarded_operation_allows_local_hid_but_blocks_proxy_requests() {
+        let now = Instant::now();
+        let mut operation = Operation {
+            cid: 7,
+            id: 1,
+            ids: rdpewa::OperationIds::new().unwrap(),
+            deadline: now + Duration::from_secs(1),
+            next_keepalive: now,
+            discard: false,
+        };
+        assert_eq!(operation.hid_busy_cid(), Some(7));
+        assert!(proxy_request_busy(Some(&operation)));
+
+        operation.discard = true;
+        assert_eq!(operation.hid_busy_cid(), None);
+        assert!(proxy_request_busy(Some(&operation)));
+        assert!(!proxy_request_busy(None));
+    }
+
+    #[test]
     fn cancellation_envelopes_return_operation_denied_without_reset() {
         let (stream, mut peer) = UnixStream::pair().unwrap();
         let mut channel = Channel {
@@ -653,5 +695,20 @@ mod tests {
             peer.write_all(&reply).unwrap();
             assert_eq!(channel.read_ctap(1).unwrap(), Some(vec![expected]));
         }
+
+        peer.write_all(&rdpewa::ERROR_CANCELLED.to_le_bytes())
+            .unwrap();
+        assert_eq!(
+            channel.read_ctap(2).unwrap(),
+            Some(vec![ctap::CTAP_OPERATION_DENIED])
+        );
+        let mut next_reply = 0u32.to_le_bytes().to_vec();
+        let envelope = Value::Map(vec![
+            (Value::Text("status".into()), Value::Integer(0.into())),
+            (Value::Text("response".into()), Value::Bytes(vec![0])),
+        ]);
+        ciborium::into_writer(&envelope, &mut next_reply).unwrap();
+        peer.write_all(&next_reply).unwrap();
+        assert_eq!(channel.read_ctap(3).unwrap(), Some(vec![0]));
     }
 }
