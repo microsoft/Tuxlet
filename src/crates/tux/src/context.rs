@@ -19,6 +19,8 @@ pub enum ConfigError {
     Invalid(PathBuf, #[source] serde_json::Error),
     #[error("Could not save Tuxlet configuration at {0}: {1}")]
     Write(PathBuf, #[source] io::Error),
+    #[error("Another command is updating {0}. Retry when it finishes.")]
+    Busy(PathBuf),
     #[error(
         "Context names must be nonempty, without whitespace, control characters or a leading '-'."
     )]
@@ -30,7 +32,7 @@ pub enum ConfigError {
     )]
     Empty,
     #[error(
-        "No context selected ({0} configured). Pass --context NAME or run `tux context use NAME`."
+        "No context selected ({0} configured). Pass --context NAME or run `tux context use NAME` with the same --config path if supplied."
     )]
     NotSelected(usize),
     #[error("Unknown context '{0}'. Run `tux context list` to see configured contexts.")]
@@ -96,6 +98,7 @@ impl Config {
 
     pub fn configure(path: &Path, context: Context) -> Result<(), ConfigError> {
         validate_name(&context.name)?;
+        let _lock = Self::lock_for_update(path)?;
         let mut config = match Self::load(path) {
             Ok(config) => config,
             Err(ConfigError::Missing(_) | ConfigError::Empty) => Self::default(),
@@ -117,6 +120,7 @@ impl Config {
     }
 
     pub fn use_context(path: &Path, name: String) -> Result<Context, ConfigError> {
+        let _lock = Self::lock_for_update(path)?;
         let mut config = Self::load(path)?;
         let selected = config.select(Some(&name))?.clone();
         config.current_context = Some(name);
@@ -124,13 +128,33 @@ impl Config {
         Ok(selected)
     }
 
-    fn save(&self, path: &Path) -> Result<(), ConfigError> {
-        let write = || -> io::Result<()> {
+    // The config itself is replaced on save. Keep a stable sibling file so
+    // every writer locks the same file from before load until after persist.
+    fn lock_for_update(path: &Path) -> Result<fs::File, ConfigError> {
+        let open = || -> io::Result<fs::File> {
             let parent = path.parent().unwrap_or(Path::new("."));
             let mut dirs = fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut dirs, 0o700);
             dirs.recursive(true).create(parent)?;
+            fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path.with_added_extension("lock"))
+        };
+        let lock = open().map_err(|err| ConfigError::Write(path.into(), err))?;
+        lock.try_lock().map_err(|err| match err {
+            fs::TryLockError::WouldBlock => ConfigError::Busy(path.into()),
+            fs::TryLockError::Error(err) => ConfigError::Write(path.into(), err),
+        })?;
+        Ok(lock)
+    }
+
+    fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        let write = || -> io::Result<()> {
+            let parent = path.parent().unwrap_or(Path::new("."));
             let mut file = NamedTempFile::new_in(parent)?;
             serde_json::to_writer_pretty(&mut file, self)?;
             file.persist(path)?;

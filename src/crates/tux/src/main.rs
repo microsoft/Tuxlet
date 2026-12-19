@@ -1,11 +1,12 @@
 use clap::error::ErrorKind;
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use serde::Serialize;
 use serde_json::json;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use tuxlet_core::azure::AzCli;
+use tuxlet_core::azure::{AzCli, AzError};
 use tuxlet_core::context::{Config, ConfigError, Context, validate_name};
 use uuid::Uuid;
 
@@ -128,17 +129,39 @@ fn parse_cli() -> Result<Cli, (Output, clap::Error)> {
     Cli::try_parse_from(global.into_iter().chain(rest)).map_err(|error| (output, error))
 }
 
+#[derive(Debug, thiserror::Error)]
 enum Failure {
-    Usage,
-    Runtime,
+    #[error(transparent)]
+    Usage(clap::Error),
+    #[error("Cannot locate the home directory. Pass --config PATH.")]
+    NoHome,
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
+    Azure(#[from] AzError),
+    #[error("error: could not write to stdout: {0}")]
+    Stdout(io::Error),
 }
 
 impl Failure {
-    fn report(self, output: Output, message: &str) -> ExitCode {
-        let (code, status) = match self {
-            Self::Usage => ("usage_error", 2),
-            Self::Runtime => ("runtime_error", 1),
+    fn report(self, output: Output) -> ExitCode {
+        let (code, status) = match &self {
+            Self::Usage(_) => ("usage_error", 2),
+            Self::Config(ConfigError::Missing(_) | ConfigError::Empty) => ("config_missing", 1),
+            Self::Config(ConfigError::NotSelected(_) | ConfigError::Unknown(_)) => {
+                ("context_required", 1)
+            }
+            Self::Config(ConfigError::Busy(_)) => ("config_busy", 1),
+            Self::NoHome | Self::Config(_) => ("config_error", 1),
+            Self::Azure(AzError::Spawn { .. }) => ("azure_cli_unavailable", 1),
+            Self::Azure(AzError::SignIn { .. } | AzError::Unavailable) => ("sign_in_failed", 1),
+            Self::Azure(AzError::Mismatch(_)) => ("scope_mismatch", 1),
+            Self::Azure(AzError::Parse(_) | AzError::Failed { .. }) | Self::Stdout(_) => {
+                ("runtime_error", 1)
+            }
         };
+        let message = self.to_string();
+        let message = message.trim_end();
         let diagnostic = match output {
             Output::Text => message.to_owned(),
             Output::Json => json!({"error": {"code": code, "message": message}}).to_string(),
@@ -167,7 +190,33 @@ fn describe(context: &Context) -> String {
     )
 }
 
-fn run(cli: Cli) -> Result<String, Box<dyn std::error::Error>> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ContextOutput<'a> {
+    name: &'a str,
+    tenant_id: Uuid,
+    subscription_id: Uuid,
+}
+
+impl<'a> From<&'a Context> for ContextOutput<'a> {
+    fn from(context: &'a Context) -> Self {
+        Self {
+            name: &context.name,
+            tenant_id: context.tenant_id,
+            subscription_id: context.subscription_id,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ContextList<'a> {
+    current_context: Option<&'a str>,
+    contexts: Vec<ContextOutput<'a>>,
+}
+
+fn run(cli: Cli) -> Result<String, Failure> {
+    let explicit_config = cli.config.is_some();
     let path = || {
         cli.config
             .or_else(|| {
@@ -175,7 +224,7 @@ fn run(cli: Cli) -> Result<String, Box<dyn std::error::Error>> {
                     .filter(|dir| dir.is_absolute())
                     .map(|dir| dir.join(".tuxlet").join("config.json"))
             })
-            .ok_or("Cannot locate the home directory. Pass --config PATH.")
+            .ok_or(Failure::NoHome)
     };
 
     let doctor = matches!(cli.command, Command::Doctor(_));
@@ -191,14 +240,22 @@ fn run(cli: Cli) -> Result<String, Box<dyn std::error::Error>> {
                 tenant_id: tenant,
                 subscription_id: subscription,
             };
-            Config::configure(&path()?, context.clone())?;
+            let path = path()?;
+            Config::configure(&path, context.clone())?;
             match cli.output {
-                Output::Text => format!(
-                    "Configured {}. Select with `tux context use {}`.",
-                    describe(&context),
-                    context.name
-                ),
-                Output::Json => json!({"context": context}).to_string(),
+                Output::Text => {
+                    let config = if explicit_config {
+                        format!(" --config \"{}\"", path.display())
+                    } else {
+                        String::new()
+                    };
+                    format!(
+                        "Configured {}. Select with `tux context use {}{config}`.",
+                        describe(&context),
+                        context.name
+                    )
+                }
+                Output::Json => json!({"context": ContextOutput::from(&context)}).to_string(),
             }
         }
         Command::Context(ContextCommand::List) => {
@@ -217,14 +274,18 @@ fn run(cli: Cli) -> Result<String, Box<dyn std::error::Error>> {
                     })
                     .collect::<Vec<_>>()
                     .join("\n"),
-                Output::Json => json!(config).to_string(),
+                Output::Json => json!(ContextList {
+                    current_context: config.current_context.as_deref(),
+                    contexts: config.contexts.iter().map(ContextOutput::from).collect(),
+                })
+                .to_string(),
             }
         }
         Command::Context(ContextCommand::Use { name }) => {
             let context = Config::use_context(&path()?, name)?;
             match cli.output {
                 Output::Text => format!("Selected {}.", describe(&context)),
-                Output::Json => json!({"context": context}).to_string(),
+                Output::Json => json!({"context": ContextOutput::from(&context)}).to_string(),
             }
         }
         Command::Auth(AuthCommand::Status(scope)) | Command::Doctor(scope) => {
@@ -243,12 +304,12 @@ fn run(cli: Cli) -> Result<String, Box<dyn std::error::Error>> {
                     describe(context)
                 ),
                 Output::Json if doctor => json!({
-                    "context": context,
+                    "context": ContextOutput::from(context),
                     "checks": {"configuration": "ok", "azureCli": "ok", "signIn": "ok"}
                 })
                 .to_string(),
                 Output::Json => json!({
-                    "context": context, "signedIn": true, "user": identity.user,
+                    "context": ContextOutput::from(context), "signedIn": true, "user": identity.user,
                     "subscriptionName": identity.subscription_name
                 })
                 .to_string(),
@@ -263,7 +324,7 @@ fn main() -> ExitCode {
             let output = cli.output;
             match run(cli) {
                 Ok(result) => (output, result),
-                Err(err) => return Failure::Runtime.report(output, &err.to_string()),
+                Err(err) => return err.report(output),
             }
         }
         Err((output, error)) => {
@@ -275,7 +336,7 @@ fn main() -> ExitCode {
                 (ErrorKind::DisplayHelp | ErrorKind::DisplayVersion, Output::Text) => {
                     error.to_string().trim_end().to_owned()
                 }
-                _ => return Failure::Usage.report(output, error.to_string().trim_end()),
+                _ => return Failure::Usage(error).report(output),
             };
             (output, result)
         }
@@ -283,9 +344,6 @@ fn main() -> ExitCode {
 
     match writeln!(io::stdout().lock(), "{result}") {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => Failure::Runtime.report(
-            output,
-            &format!("error: could not write to stdout: {error}"),
-        ),
+        Err(error) => Failure::Stdout(error).report(output),
     }
 }

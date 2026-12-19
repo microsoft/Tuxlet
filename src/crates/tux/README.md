@@ -27,12 +27,26 @@ and `-h` return the help text as `{"help":"..."}`.
 | Exit | Meaning | stdout | stderr in JSON mode |
 | --- | --- | --- | --- |
 | 0 | Success | Result | Empty |
-| 1 | Runtime failure | No result | `{"error":{"code":"runtime_error","message":"..."}}` |
+| 1 | Runtime failure | No result | `{"error":{"code":"<code>","message":"..."}}` |
 | 2 | Invalid command or arguments | Empty | `{"error":{"code":"usage_error","message":"..."}}` |
 
 Check the exit code before reading stdout. Use `error.code` for program logic;
 `error.message` and help text are for display and can change. Breaking changes
 to JSON fields or exit codes require a new `outputProtocol`.
+
+For exit 1, use the following codes to choose a recovery action. Treat an
+unrecognized code as `runtime_error`.
+
+| `error.code` | Recovery |
+| --- | --- |
+| `config_missing` | Create a context with `tux configure`. |
+| `context_required` | Choose an existing context with `--context NAME` or `tux context use NAME`. |
+| `config_busy` | Retry after the other writer finishes. |
+| `config_error` | Check the configuration path, file contents and permissions. |
+| `azure_cli_unavailable` | Install Azure CLI or check `PATH` and `TUX_AZ_PATH`. |
+| `sign_in_failed` | Check subscription access and sign in to the configured tenant. |
+| `scope_mismatch` | Verify the selected tenant and subscription before retrying. |
+| `runtime_error` | Show the diagnostic for other failures, such as a closed output pipe. |
 
 ## Select a context and check sign-in
 
@@ -52,6 +66,14 @@ the selected context clears the selection. Names are case-sensitive.
 Tuxlet stores names, IDs and the selection in `~/.tuxlet/config.json`
 (`%USERPROFILE%\.tuxlet\config.json` on Windows). To use a different file,
 pass `--config PATH` on each command. Azure CLI manages credentials separately.
+
+`configure` and `context use` lock a sibling file (`config.json.lock` by
+default) while updating the configuration. The file stays on disk; only an
+active lock blocks another writer. Readers can still list contexts.
+
+`tux context list --output json` returns `currentContext` (a name or `null`)
+and `contexts` (an array of `name`, `tenantId` and `subscriptionId` objects).
+Callers should use this output rather than read the configuration file.
 
 Install Azure CLI and sign in with `az login --tenant TENANT_ID`. Then run:
 
