@@ -29,3 +29,23 @@ reminder appears when a PR exceeds 400 added and deleted lines, excluding
 `yarn.lock`, `go.sum`, and files ending in `.generated.<extension>` or `.g.cs`.
 Tests and documentation count toward the guideline. Larger PRs are welcome
 when splitting them would make the change harder to review.
+
+## Update the project site
+
+The [site](pages/) is plain HTML and CSS.
+
+- **Changelog:** Add an entry in [index.html](pages/index.html) linking to the
+  relevant repository file or folder.
+- **Blog:** Copy [introducing-tuxlet.html](pages/introducing-tuxlet.html) to a new file in `pages/`,
+  replace its title and article, and link to it from [blog.html](pages/blog.html).
+
+In either list, copy the first `<li>` and put the new entry first. Update its
+`datetime` value, displayed date, link, and title.
+
+To preview from the repository root, run
+`python -m http.server 8000 --bind 127.0.0.1 --directory pages` and open
+<http://127.0.0.1:8000/>.
+
+To publish, a maintainer selects **GitHub Actions** as the source in
+**Settings > Pages** once, then runs **Publish Tuxlet site** from `main`
+in the **Actions** tab for each update. Only `pages/` is published.

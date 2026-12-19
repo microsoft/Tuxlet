@@ -1,0 +1,79 @@
+:root {
+  --blue: #1959dc;
+  --muted: #505d71;
+  --rule: 1px solid #dfe5ed;
+}
+
+body {
+  max-width: 58rem;
+  margin: auto;
+  padding: 0 6%;
+  color: #121c30;
+  font: 1rem/1.6 system-ui, sans-serif;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+a:hover, article a { color: var(--blue); text-decoration: underline; }
+
+header, nav, .links, footer {
+  display: flex;
+  align-items: center;
+  gap: clamp(1rem, 4vw, 2rem);
+}
+
+header, footer {
+  justify-content: space-between;
+  padding: 1.5rem 0;
+  font-size: .9rem;
+  font-weight: 550;
+}
+
+header { border-bottom: var(--rule); flex-wrap: wrap; }
+nav [aria-current] { color: var(--blue); }
+.brand { font-size: 1.35rem; font-weight: 750; letter-spacing: -.04em; }
+.brand span { font: bold 1.15em monospace; letter-spacing: -.1em; }
+.brand span, h1 span { color: var(--blue); }
+
+.intro, .blog { padding: clamp(3rem, 8vw, 6rem) 0; }
+
+h1 {
+  margin: 0;
+  font-size: clamp(2rem, 5.1vw, 3.65rem);
+  letter-spacing: -.055em;
+  line-height: 1.08;
+}
+
+p { color: var(--muted); font-size: 1.1rem; }
+.intro p { max-width: 40rem; margin: 1.25rem 0 1.75rem; }
+.links { font-size: .95rem; font-weight: 600; }
+.button { background: var(--blue); color: white; padding: .65rem 1rem; border-radius: .4rem; }
+.button:hover { background: #1044b0; color: white; text-decoration: none; }
+
+h2 { letter-spacing: -.035em; margin: 0; }
+#changelog:target h2 { color: var(--blue); }
+ul { list-style: none; padding: 0; border-top: var(--rule); }
+li a {
+  display: grid;
+  grid-template-columns: 9rem 1fr auto;
+  align-items: center;
+  padding: 1.15rem 0;
+  border-bottom: var(--rule);
+  font-weight: 500;
+}
+
+time, li span, footer { color: var(--muted); }
+time { font: .875rem ui-monospace, Consolas, monospace; }
+li span { margin-left: 1rem; }
+article { max-width: 40rem; margin: 4rem auto; }
+article h1 { font-size: clamp(2rem, 5vw, 2.75rem); margin: 1rem 0 2rem; }
+
+@media (max-width: 46rem) {
+  .intro h1 { font-size: clamp(1.75rem, 8.6vw, 3rem); text-wrap: balance; }
+  .links, footer { flex-wrap: wrap; }
+  li a { grid-template-columns: 1fr auto; row-gap: .4rem; }
+  li time { grid-column: 1 / -1; }
+}
