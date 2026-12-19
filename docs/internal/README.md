@@ -10,6 +10,9 @@ Project guidance:
   Azure DevOps and GitHub.
 - [Customer requirement coverage](roadmap/customer-requirement-coverage.md):
   proposed milestone scope and acceptance gates.
+- [M1 active-session and reboot policy review](maintenance-session-reboot-policy.md):
+  candidate urgency, session holds, warnings and validation scenarios awaiting
+  a human decision.
 
 Record durable architectural choices in [docs/adr](../adr/README.md).
 AI-maintained, human-reviewed behavioral contracts live in
