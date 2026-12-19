@@ -1,17 +1,21 @@
 //! The single boundary through which core logic invokes the Azure CLI.
 
+use crate::context::Context;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::ffi::{OsStr, OsString};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use uuid::Uuid;
 
 /// Overrides the Azure CLI executable. Tests point it at the fake `az`.
 pub const AZ_PATH_ENV: &str = "TUX_AZ_PATH";
 
 #[derive(Debug, thiserror::Error)]
 pub enum AzError {
-    #[error("could not start Azure CLI `{program}`: {source}")]
+    #[error(
+        "Could not start Azure CLI `{program}`: {source}. Install Azure CLI or check PATH and TUX_AZ_PATH."
+    )]
     Spawn {
         program: String,
         #[source]
@@ -21,6 +25,18 @@ pub enum AzError {
     Failed { code: Option<i32>, stderr: String },
     #[error("Azure CLI returned unexpected output: {0}")]
     Parse(#[from] serde_json::Error),
+    #[error(
+        "Could not verify Azure sign-in for subscription {subscription}. Check access and run `az login --tenant {tenant}`."
+    )]
+    SignIn { subscription: Uuid, tenant: Uuid },
+    #[error(
+        "Azure CLI returned a different {0}. Check the selected context with `tux context list`."
+    )]
+    Mismatch(&'static str),
+    #[error(
+        "Azure CLI did not report an enabled subscription with a signed-in user. Check `az account list` and run `az login`."
+    )]
+    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -29,6 +45,24 @@ pub struct Account {
     pub id: String,
     pub tenant_id: String,
     pub name: String,
+}
+
+#[derive(Deserialize)]
+struct ScopedAccount {
+    #[serde(flatten)]
+    account: Account,
+    state: String,
+    user: User,
+}
+
+#[derive(Deserialize)]
+struct User {
+    name: String,
+}
+
+pub struct Identity {
+    pub user: String,
+    pub subscription_name: String,
 }
 
 #[derive(Debug, Clone)]
@@ -57,11 +91,11 @@ impl AzCli {
         self
     }
 
-    /// Runs `az` with `args` and parses its stdout as JSON.
-    pub fn run_json<T: DeserializeOwned>(&self, args: &[&str]) -> Result<T, AzError> {
+    fn run(&self, args: &[&str], stdout: Stdio) -> Result<Vec<u8>, AzError> {
         let output = Command::new(&self.program)
             .args(args)
             .envs(self.envs.iter().map(|(k, v)| (k, v)))
+            .stdout(stdout)
             .output()
             .map_err(|source| AzError::Spawn {
                 program: self.program.to_string_lossy().into_owned(),
@@ -73,13 +107,72 @@ impl AzCli {
                 stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
             });
         }
-        let value: Value = serde_json::from_slice(&output.stdout)?;
+        Ok(output.stdout)
+    }
+
+    /// Runs `az` with `args` and parses its stdout as JSON.
+    pub fn run_json<T: DeserializeOwned>(&self, args: &[&str]) -> Result<T, AzError> {
+        let value: Value = serde_json::from_slice(&self.run(args, Stdio::piped())?)?;
         Ok(serde_json::from_value(value)?)
     }
 
     /// The signed-in account and default subscription.
     pub fn account(&self) -> Result<Account, AzError> {
         self.run_json(&["account", "show", "--output", "json"])
+    }
+
+    /// Check the requested scope without relying on or changing the az default.
+    pub fn check_sign_in(&self, context: &Context) -> Result<Identity, AzError> {
+        let subscription = context.subscription_id.to_string();
+        let sign_in_error = |err| match err {
+            AzError::Failed { .. } => AzError::SignIn {
+                subscription: context.subscription_id,
+                tenant: context.tenant_id,
+            },
+            other => other,
+        };
+        let scoped: ScopedAccount = self
+            .run_json(&[
+                "account",
+                "show",
+                "--subscription",
+                &subscription,
+                "--output",
+                "json",
+            ])
+            .map_err(sign_in_error)?;
+        if !scoped.account.id.eq_ignore_ascii_case(&subscription) {
+            return Err(AzError::Mismatch("subscription"));
+        }
+        if !scoped
+            .account
+            .tenant_id
+            .eq_ignore_ascii_case(&context.tenant_id.to_string())
+        {
+            return Err(AzError::Mismatch("tenant"));
+        }
+        if !scoped.state.eq_ignore_ascii_case("Enabled") || scoped.user.name.trim().is_empty() {
+            return Err(AzError::Unavailable);
+        }
+
+        // `account show` can succeed from a stale cache. Let az verify access
+        // without returning a token to this process.
+        self.run(
+            &[
+                "account",
+                "get-access-token",
+                "--subscription",
+                &subscription,
+                "--output",
+                "none",
+            ],
+            Stdio::null(),
+        )
+        .map_err(sign_in_error)?;
+        Ok(Identity {
+            user: scoped.user.name,
+            subscription_name: scoped.account.name,
+        })
     }
 }
 
