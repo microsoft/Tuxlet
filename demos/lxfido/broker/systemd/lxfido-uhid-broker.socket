@@ -7,7 +7,6 @@ SocketUser=root
 SocketGroup=lxfido
 SocketMode=0660
 Accept=yes
-MaxConnections=16
 RemoveOnStop=yes
 
 [Install]

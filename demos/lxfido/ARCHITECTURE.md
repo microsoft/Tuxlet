@@ -28,7 +28,7 @@ flowchart TB
 
 | Component | Runs as | Responsibility |
 | --- | --- | --- |
-| `lxfido-uhid-broker.socket` | systemd | Listens on `/run/lxfido-uhid-broker.sock` (`root:lxfido`, `0660`) and starts one broker instance per connection, up to 16 connections host-wide. |
+| `lxfido-uhid-broker.socket` | systemd | Listens on `/run/lxfido-uhid-broker.sock` (`root:lxfido`, `0660`) and starts one broker instance per connection, up to systemd's default of 64 connections host-wide. |
 | `lxfido-uhid-broker serve` | root, sandboxed | Records the connecting UID, creates one UHID FIDO device, and copies HID reports between the device and the socket. |
 | `69-lxfido.rules` and `lxfido-uhid-broker udev-owner` | udev | Makes the device node `0600`, owned by the UID that created it. |
 | `lxfido-relay` | session user | Implements CTAPHID, answers GetInfo, validates CTAP requests, and exchanges MS-RDPEWA messages with the RDP client. |
@@ -55,9 +55,9 @@ parsing happens in the unprivileged relay.
    request. A non-zero version means WebAuthn redirection is available.
 3. **Device creation.** Only then does the relay connect to the broker. systemd
    starts a broker instance, which reads the peer UID with `SO_PEERCRED` and
-   reserves one of four per-UID quota slots before writing a lease in
-   `/run/lxfido/leases`. The lease is named after a random 128-bit ID and is
-   held with an exclusive lock. The broker then creates a UHID device:
+   writes a lease in `/run/lxfido/leases`. The lease is named after a random
+   128-bit ID and is held with an exclusive lock. The broker then creates a UHID
+   device:
    - name `lxfido FIDO`, with the lease ID as `uniq`;
    - USB bus, vendor 0 and product 0;
    - the FIDO usage page and 64-byte reports.

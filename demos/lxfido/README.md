@@ -43,8 +43,10 @@ and why other HID and FIDO devices are unaffected.
 
 Use this only on hosts and accounts you trust. Any process running as the
 session user can use the virtual key while it is available. The broker owns
-`/dev/uhid`, restricts access to the virtual device to the connecting UID, and
-allows at most four active virtual keys per UID.
+`/dev/uhid` and restricts access to the virtual device to the connecting UID.
+By default, the host allows 64 active virtual keys across all users. To change
+that limit, run `sudo systemctl edit lxfido-uhid-broker.socket` and set
+`MaxConnections=` in the `[Socket]` section.
 The RDP client mediates approval; the relay requires user verification and
 does not support silent probes, CTAP extensions, or PIN/UV auth parameters.
 
