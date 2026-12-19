@@ -99,6 +99,8 @@ remains separate from the constrained initial trial.
 
 ## Related Decisions and Evidence
 
+- [Proposed subscription identity inventory](2026-12-14-subscription-identity-inventory.md):
+  planned roles, permission boundaries, lifecycle and inventory ownership.
 - [Maintenance operator execution](2026-12-09-maintenance-operator-execution.md).
 - [Maintenance plan trust](2026-12-09-maintenance-plan-trust.md).
 - [M1 local diagnostics and support access](../internal/roadmap/tdcv2-milestone-1.md#66-local-diagnostics-and-support-access).
