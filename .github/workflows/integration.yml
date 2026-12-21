@@ -1,0 +1,103 @@
+name: Integration
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTUP_AUTO_INSTALL: "0"
+
+jobs:
+  azure-double:
+    name: Azure Double
+    runs-on: ubuntu-latest
+    env:
+      # ghcr.io/azure/double:0.1.0, pinned by digest.
+      AZURE_DOUBLE_IMAGE: ghcr.io/azure/double@sha256:4f938f596106fb9abef906791beb670edd07b20953c80d48e324e2a39740bd55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install rustup (if missing)
+        shell: bash
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+
+      - name: Start Azure Double
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull --quiet "$AZURE_DOUBLE_IMAGE"
+          docker run --rm --read-only --tmpfs /tmp --network none \
+            --user "$(id -u):$(id -g)" --volume "$RUNNER_TEMP:/work" \
+            "$AZURE_DOUBLE_IMAGE" init --directory /work/scenario
+          docker run --detach --name azure-double --read-only --tmpfs /tmp \
+            --user "$(id -u):$(id -g)" --volume "$RUNNER_TEMP/scenario:/seed:ro" \
+            --publish 127.0.0.1:7400-7403:7400-7403 \
+            "$AZURE_DOUBLE_IMAGE" start --seed /seed/tenant.json \
+            --bind 0.0.0.0 --portal-bind 0.0.0.0 \
+            --resource-manager-origin https://localhost:7401 \
+            --authority-origin https://localhost:7402 \
+            --graph-origin https://localhost:7403
+          for _ in $(seq 60); do
+            if curl -fsS http://127.0.0.1:7400/api/status 2>/dev/null | jq -e '.status == "ready"' >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:7400/api/status | jq -e '.status == "ready"' >/dev/null
+          docker exec azure-double azure-double --version
+          docker exec azure-double azure-double certificate export > "$RUNNER_TEMP/azure-double-root.pem"
+
+      - name: Sign in to the local tenant
+        shell: bash
+        run: |
+          set -euo pipefail
+          seed="$RUNNER_TEMP/scenario/tenant.json"
+          {
+            echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-cli"
+            echo "REQUESTS_CA_BUNDLE=$RUNNER_TEMP/azure-double-root.pem"
+            echo "AZURE_CORE_INSTANCE_DISCOVERY=false"
+            echo "AZURE_CORE_COLLECT_TELEMETRY=false"
+            echo "AZURE_DOUBLE_RESOURCE_MANAGER_ENDPOINT=https://localhost:7401"
+            echo "AZURE_DOUBLE_TENANT_ID=$(jq -r '.organization.id' "$seed")"
+            echo "AZURE_DOUBLE_SUBSCRIPTION_ID=$(jq -r '.subscriptions[0].subscriptionId' "$seed")"
+            echo "AZURE_DOUBLE_RESOURCE_GROUP_NAME=tuxlet-ci"
+          } >> "$GITHUB_ENV"
+          export AZURE_CONFIG_DIR="$RUNNER_TEMP/azure-cli" \
+            REQUESTS_CA_BUNDLE="$RUNNER_TEMP/azure-double-root.pem" \
+            AZURE_CORE_INSTANCE_DISCOVERY=false AZURE_CORE_COLLECT_TELEMETRY=false
+          az version
+          az cloud register --name AzureDouble \
+            --endpoint-resource-manager https://localhost:7401/ \
+            --endpoint-active-directory https://localhost:7402 \
+            --endpoint-active-directory-resource-id https://management.core.windows.net/ \
+            --endpoint-microsoft-graph-resource-id https://localhost:7403/ \
+            --skip-endpoint-discovery
+          az cloud set --name AzureDouble
+          az login --service-principal \
+            --username "$(jq -r '.applications[0].appId' "$seed")" \
+            --password="$(jq -r '.applications[0].passwordCredentials[0].secretText' "$seed")" \
+            --tenant "$(jq -r '.organization.id' "$seed")" --output none
+
+      - name: Test against Azure Double
+        run: cargo test -p tux --test integration --locked -- --ignored --nocapture
+
+      - name: Show Azure Double log
+        if: failure()
+        run: docker logs azure-double

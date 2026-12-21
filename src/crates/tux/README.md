@@ -82,3 +82,41 @@ fake.assert_consumed();
 An unscripted, out-of-order, or mismatched call makes the fake exit non-zero
 with the expected and actual arguments; `assert_consumed` fails if scripted
 calls were not made. A scripted `error` and `exitCode` simulate `az` failures.
+
+### Azure Double integration test
+
+The ignored `integration` test runs the real Azure CLI against
+[Azure Double](https://github.com/Azure/double), a local Azure emulator, using
+its fictional tenant. It refuses Resource Manager or sign-in authority
+endpoints that are not loopback, checks the signed-in tenant and subscription,
+then creates and reads a resource group in `westus`. The
+[Integration workflow](../../../.github/workflows/integration.yml) runs it on
+every pull request; `cargo test --workspace` skips it, so the default run
+stays offline.
+
+The workflow runs Azure Double's published image,
+`ghcr.io/azure/double`, pinned by digest. It creates a seed with
+`azure-double init`, starts the image with that seed and HTTPS listeners on
+`localhost`, exports the image's root certificate, then registers the local
+cloud and signs the Azure CLI in as the seed's application in a private
+profile. To run the test locally, follow the same steps with Docker or Podman
+and the Azure CLI, then set these variables and run it:
+
+| Variable | Value |
+|---|---|
+| `AZURE_CONFIG_DIR` | The private Azure CLI profile that signed in |
+| `REQUESTS_CA_BUNDLE` | The root certificate exported from the container |
+| `AZURE_DOUBLE_RESOURCE_MANAGER_ENDPOINT` | `https://localhost:7401` |
+| `AZURE_DOUBLE_TENANT_ID` | The seed's `organization.id` |
+| `AZURE_DOUBLE_SUBSCRIPTION_ID` | The seed's `subscriptions[0].subscriptionId` |
+| `AZURE_DOUBLE_RESOURCE_GROUP_NAME` | Any valid name, such as `tuxlet-ci` |
+| `AZURE_CLI_PATH` | Optional; the `az` executable when not on `PATH` |
+
+```shell
+cargo test -p tux --test integration --locked -- --ignored --nocapture
+```
+
+The test sets `AZURE_CORE_INSTANCE_DISCOVERY=false`, which Azure Double's
+local authority needs and which also turns off the Azure CLI's authority
+validation; TLS certificate verification stays on. Use it only with Azure
+Double's fictional credentials.
